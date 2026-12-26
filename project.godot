@@ -7,7 +7,7 @@ config_version=5
 
 config/name="Northwind"
 config/description="Sled dog racing through procedurally generated winter wilderness."
-config/version="0.3.1"
+config/version="0.3.2"
 run/main_scene="res://src/race/race.tscn"
 config/features=PackedStringArray("4.7", "GL Compatibility")
 config/icon="res://icon.svg"
@@ -44,4 +44,5 @@ textures/vram_compression/import_etc2_astc=true
 lights_and_shadows/directional_shadow/size=2048
 lights_and_shadows/directional_shadow/size.mobile=1024
 lights_and_shadows/directional_shadow/soft_shadow_filter_quality=2
+lights_and_shadows/directional_shadow/soft_shadow_filter_quality.mobile=1
 anti_aliasing/quality/msaa_3d=1

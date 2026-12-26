@@ -24,7 +24,7 @@ const LIGHT := {
 	&"night": {
 		"zenith": Color(0.03, 0.055, 0.13), "middle": Color(0.07, 0.12, 0.24), "horizon": Color(0.15, 0.22, 0.36), "away": Color(0.12, 0.18, 0.31),
 		"sun_tint": Color(0.62, 0.74, 1.0), "sun": Color("a9c3ff"), "energy": 0.34, "sun_at": Vector3(0.5, 0.48, -0.72),
-		"ambient": Color("5474b8"), "fill": 0.30, "fog": Color(0.13, 0.19, 0.31), "paint": Color(0.40, 0.48, 0.66), "grey": Color(0.13, 0.17, 0.25),
+		"ambient": Color("5474b8"), "fill": 0.30, "fog": Color(0.13, 0.19, 0.31), "paint": Color(0.40, 0.48, 0.66), "grey": Color(0.19, 0.235, 0.32),
 	},
 	&"yard": {
 		"zenith": Color(0.20, 0.38, 0.66), "middle": Color(0.53, 0.68, 0.86), "horizon": Color(0.98, 0.82, 0.70), "away": Color(0.72, 0.76, 0.88),
@@ -73,6 +73,10 @@ func _init(noise: NoiseTexture2D) -> void:
 	_sun.directional_shadow_max_distance = 80.0
 	_sun.shadow_bias = 0.05
 	_sun.shadow_normal_bias = 1.5
+	if Graphics.phone():
+		# One shadow map over a shorter distance draws each tree once, not twice.
+		_sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
+		_sun.directional_shadow_max_distance = 45.0
 	add_child(_sun)
 	_build_aurora()
 
@@ -127,6 +131,8 @@ func _set_light(light: Dictionary, murk: float, fog: float, night: bool) -> void
 	# Cloud scatters the light, so the ice stops glaring.
 	_sun.light_specular = 0.3 * (1.0 - murk)
 	_sun.shadow_opacity = 1.0 - 0.75 * murk
+	# Thick cloud leaves no shadow worth its cost, which is half of all the drawing.
+	_sun.shadow_enabled = murk < 0.9
 	_sun.look_at_from_position(light["sun_at"], Vector3.ZERO)
 
 

@@ -4,6 +4,7 @@ extends Node3D
 ## trail markers, and mountains.
 
 const NEAR_TREES := 105.0
+const PHONE_NEAR_TREES := 88.0
 const FAR_TREES := 420.0
 const SPRUCE := Color("24483d")
 const SPRUCE_LIGHT := Color("3d6a56")
@@ -19,6 +20,9 @@ var _noise: NoiseTexture2D
 var _rule: Dictionary
 var _sky: Atmosphere
 var _signs: StandardMaterial3D
+## Where detailed trees give way to simple ones, and where the air hides everything.
+var _near_trees := NEAR_TREES
+var _sight := FAR_TREES
 
 
 func _init(p_terrain: Terrain, noise: NoiseTexture2D, sky: Atmosphere) -> void:
@@ -27,6 +31,11 @@ func _init(p_terrain: Terrain, noise: NoiseTexture2D, sky: Atmosphere) -> void:
 	_noise = noise
 	_sky = sky
 	_rule = Regions.rule(course.region)
+	if Graphics.phone():
+		_near_trees = PHONE_NEAR_TREES
+	# Fog leaves about 1% of a thing at this distance. Tiles are measured from their
+	# middle, so add half of one.
+	_sight = minf(FAR_TREES, 4.4 / course.conditions.kind()["fog"] + 46.0)
 	# Trail markers reflect a little, so that they show at night and in a storm.
 	_signs = MeshKit.painted().duplicate()
 	if course.conditions.hard_to_see():
@@ -36,7 +45,7 @@ func _init(p_terrain: Terrain, noise: NoiseTexture2D, sky: Atmosphere) -> void:
 	_ground = ShaderMaterial.new()
 	_ground.shader = preload("res://shaders/snow_ground.gdshader")
 	_ground.set_shader_parameter("noise", _noise)
-	_ground.set_shader_parameter("cover", smoothstep(0.05, 0.6, course.conditions.soft) * 0.75)
+	_ground.set_shader_parameter("cover", smoothstep(0.05, 0.6, course.conditions.soft) * 1.0)
 	_ground.set_shader_parameter("glaze", 1.0 if course.conditions.weather == &"freezing_rain" else 0.0)
 
 
@@ -118,7 +127,7 @@ func _build_chunk(chunk: Vector2i) -> void:
 	var instance := MeshInstance3D.new()
 	instance.mesh = mesh
 	instance.position = Vector3(corner.x, 0, corner.y)
-	instance.visibility_range_end = FAR_TREES
+	instance.visibility_range_end = _sight
 	add_child(instance)
 
 
@@ -184,6 +193,9 @@ func _build_far_ground() -> void:
 
 ## Two ridgelines that travel with the camera. See Race for the follow.
 func _build_mountains() -> void:
+	# Nothing that far away shows in a blizzard or thick fog.
+	if course.conditions.kind()["fog"] > 0.02:
+		return
 	add_child(mountains(course.trail_seed, _sky.ridge_material(), _rule["peaks"], _rule["haze"]))
 
 
@@ -234,11 +246,12 @@ static func mountains(ridge_seed: int, material: Material, peaks := 1.0, haze_to
 
 func _build_trees() -> void:
 	var kinds: Array = _rule["mix"].keys()
+	var load := smoothstep(0.1, 0.5, course.conditions.soft) * 0.8
 	var near := {}
 	var far := {}
 	for kind: StringName in kinds:
-		near[kind] = range(3).map(func(variant: int) -> ArrayMesh: return Flora.near(kind, variant))
-		far[kind] = Flora.far(kind)
+		near[kind] = range(3).map(func(variant: int) -> ArrayMesh: return Flora.snowed(Flora.near(kind, variant), load))
+		far[kind] = Flora.snowed(Flora.far(kind), load)
 	for chunk: Vector2i in terrain.trees:
 		var center := terrain.origin + (Vector2(chunk) + Vector2(0.5, 0.5)) * Terrain.CHUNK * Terrain.CELL
 		var anchor := terrain.to_world(center)
@@ -256,11 +269,11 @@ func _build_trees() -> void:
 			for variant in 3:
 				var instance := _scatter(near[kind][variant], by_variant[variant], anchor)
 				if instance:
-					instance.visibility_range_end = NEAR_TREES
+					instance.visibility_range_end = _near_trees
 			var distant := _scatter(far[kind], all, anchor)
 			if distant:
-				distant.visibility_range_begin = NEAR_TREES
-				distant.visibility_range_end = FAR_TREES
+				distant.visibility_range_begin = _near_trees
+				distant.visibility_range_end = _sight
 				distant.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	# Horizon trees go in square tiles so that whole tiles can be culled.
 	var tiles := {}
@@ -277,7 +290,7 @@ func _build_trees() -> void:
 		for pose: Transform3D in tiles[tile]:
 			poses.append(Transform3D(pose.basis, pose.origin - anchor))
 		var instance := _scatter(far[kinds[0]], poses, anchor)
-		instance.visibility_range_end = FAR_TREES + 150.0
+		instance.visibility_range_end = FAR_TREES + 150.0 if _sight >= FAR_TREES else _sight + 90.0
 		instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 
@@ -521,7 +534,7 @@ func _add_bridge(bridge: Dictionary) -> void:
 		if absf(channel["s"] - middle) < 5.0:
 			drop = channel["depth"]
 	var body := _place(Landmarks.bridge(bridge["length"], course.half_width_at(middle), drop, rails), pose.origin, course.yaw_at(middle))
-	body.visibility_range_end = FAR_TREES
+	body.visibility_range_end = _sight
 
 
 ## Cairns on open ground and log piles by the logging roads.

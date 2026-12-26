@@ -102,6 +102,12 @@ godot --headless --fixed-fps 60 --path . --script res://tests/flow_test.gd
 
 The first test script generates 120 trails and validates each one. It then drives 8 full races with a computer driver. The second checks that every stat, trait, and position changes a race, and that the kennel saves and loads. The region tests make 40 trails in each region and drive them in different weather, both well and recklessly. Add `-- region=yukon` to test one region. The flow test walks through the real screens. `tests/feel_probe.gd` prints how the sled behaves under careless driving. `tests/capture.gd` saves screenshots.
 
+## Phones
+
+`src/core/graphics.gd` holds back the picture on a phone, so that it stays cool. Races draw at most 60 frames a second and menus 30. The 3D picture has at most 800 lines. Text stays sharp. Add `-- --phone-graphics` to a run on a computer to see what a phone draws.
+
+Snow and rain move on the GPU. See `src/fx/snowfall.gd`.
+
 ## Build
 
 `export_presets.cfg` has presets for Linux / Steam Deck, Windows, Web, and Android. `tools/playtest/package.sh` turns the Web build into a small folder for hosting.

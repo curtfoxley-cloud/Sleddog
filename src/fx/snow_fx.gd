@@ -5,11 +5,13 @@ extends Node3D
 const TRACKS := 420
 const TRACK_STEP := 0.55
 
-var _fall: CPUParticles3D
+## Everything that falls or blows through the air.
+var _layers: Array[Snowfall] = []
 ## Snow that the wind drags along the ground.
-var _drift: CPUParticles3D
-var _wind := Vector2.ZERO
-var _lite := false
+var _drift: Snowfall
+## How the falling snow moves, m/s.
+var _flow := Vector3.ZERO
+var _night := false
 var _ink: StandardMaterial3D
 var _spray: Array[CPUParticles3D] = []
 var _paws: CPUParticles3D
@@ -21,8 +23,7 @@ var _last_track := Vector2.INF
 
 
 func _ready() -> void:
-	_lite = OS.has_feature("mobile") or OS.has_feature("web")
-	var lite := _lite
+	var lite := Graphics.phone()
 	for i in 2:
 		var spray := _emitter(60 if lite else 130, 0.7, 0.13, 0.34)
 		spray.spread = 38.0
@@ -77,55 +78,39 @@ func set_weather(conditions: Conditions, paint: Color) -> void:
 	for emitter: CPUParticles3D in _spray + [_paws, _burst, _breath] as Array[CPUParticles3D]:
 		var material: StandardMaterial3D = emitter.mesh.surface_get_material(0)
 		material.albedo_color = Color(Color(0.97, 0.98, 1.0) * paint, material.albedo_color.a)
-	for old: CPUParticles3D in [_fall, _drift]:
-		if old:
-			old.queue_free()
-	_fall = null
+	for layer in _layers:
+		layer.queue_free()
+	_layers.clear()
 	_drift = null
-	_wind = conditions.wind
 	var kind := conditions.kind()
-	var speed := _wind.length()
-	var blow := Vector3(_wind.x, 0, _wind.y)
-	var rain: bool = kind.has("rain")
+	var flakes: float = kind["flakes"]
+	var blow := Vector3(conditions.wind.x, 0, conditions.wind.y)
+	var speed := blow.length()
+	_night = conditions.time == &"night"
+	if kind.has("rain"):
+		_flow = blow * 0.8 + Vector3.DOWN * 11.0
+		_layer(1500, Vector3(22, 12, 22), 0.03, 0.05, Color(paint.lerp(Color.WHITE, 0.4), 0.9))
+		return
+	_flow = blow * 0.9 + Vector3(0.5, -1.1 - speed * 0.1, 0.2)
+	var storm := smoothstep(0.7, 1.0, flakes)
+	paint = paint.lerp(Color.WHITE, 0.25 * storm)
 	# A few ice crystals hang in the air on any clear day.
-	var amount := lerpf(0.35, 2.4, kind["flakes"]) if not rain else 1.5
-	var life := 0.9 if rain else lerpf(5.0, 1.0, smoothstep(3.0, 12.0, speed))
-	_fall = _emitter(int((220 if _lite else 420) * amount), life, 0.03, 0.9)
-	_fall.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
-	# A storm packs its snow into the space that the camera sees.
-	var thick: bool = rain or kind["flakes"] > 0.8
-	_fall.emission_box_extents = Vector3(11, 5, 11) if thick else Vector3(17, 6, 17)
-	_fall.gravity = Vector3.ZERO
-	_fall.preprocess = life
-	var push := blow * 0.8 + (Vector3.DOWN * 11.0 if rain else Vector3(0.7, -0.9 - speed * 0.12, 0.2))
-	_fall.direction = push.normalized()
-	_fall.spread = 3.0 if rain else lerpf(28.0, 10.0, smoothstep(3.0, 12.0, speed))
-	_fall.initial_velocity_min = push.length() * 0.8
-	_fall.initial_velocity_max = push.length() * 1.25
-	var quad: QuadMesh = _fall.mesh
-	var flake: StandardMaterial3D = quad.material
-	flake.albedo_color = Color(paint, 0.4 if rain else 0.9)
-	if rain:
-		quad.size = Vector2(0.018, 0.5)
-		flake.albedo_texture = null
-		flake.billboard_mode = BaseMaterial3D.BILLBOARD_FIXED_Y
-	elif kind["flakes"] > 0.8:
-		quad.size = Vector2.ONE * 0.13
-	elif kind["flakes"] > 0.2:
-		quad.size = Vector2.ONE * 0.08
-	_fall.emitting = true
+	_layer(int(lerpf(160, 3600, flakes)), Vector3(22, 12, 22), lerpf(0.03, 0.06, storm), 0.014, Color(paint, 0.95))
+	if storm > 0.0:
+		# Smaller, paler flakes behind give the air depth.
+		_layer(3600, Vector3(52, 20, 52), 0.11, 0.012, Color(paint, 0.8))
+	if storm > 0.0 and speed > 7.0:
+		# Curtains of fine snow that the gusts throw across the view.
+		_layer(300, Vector3(60, 16, 60), 3.0, 0.14, Color(paint, 0.2))
 	if speed > 7.0:
-		_drift = _emitter(90 if _lite else 220, 1.5, 1.5, 0.3)
-		_drift.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
-		_drift.emission_box_extents = Vector3(17, 0.12, 17)
-		_drift.gravity = Vector3.ZERO
-		_drift.direction = blow.normalized()
-		_drift.spread = 5.0
-		_drift.initial_velocity_min = speed * 0.8
-		_drift.initial_velocity_max = speed * 1.3
-		_drift.mesh.size = Vector2(1.7, 0.5)
-		_drift.mesh.material.albedo_color = Color(paint, 0.3)
-		_drift.emitting = true
+		_drift = _layer(420 if storm > 0.0 else 260, Vector3(40, 0.9, 40), 0.4, 0.13, Color(paint, 0.5 if storm > 0.0 else 0.28))
+
+
+func _layer(count: int, box: Vector3, size: float, shutter: float, tint: Color) -> Snowfall:
+	var layer := Snowfall.new(count, box, size, shutter, tint, _puff())
+	add_child(layer)
+	_layers.append(layer)
+	return layer
 
 
 func clear_tracks() -> void:
@@ -140,15 +125,18 @@ func burst(at: Vector3, strength: float) -> void:
 	_burst.restart()
 
 
-func follow(sim: SledSim, at: Vector2, yaw: float, team: DogTeam, view: Vector3) -> void:
-	# Emit upwind and ahead, so that the flakes fill the view as they arrive.
-	var lead := Vector3(sim.velocity.x, 0, sim.velocity.y) * minf(_fall.lifetime * 0.5, 0.9) - Vector3(_wind.x, 0, _wind.y) * _fall.lifetime * 0.35
-	var front := Course.forward(yaw) * 6.0
-	_fall.position = view + Vector3(front.x, 2.0, front.y) + lead
-	if _drift:
-		var ahead := at + sim.velocity * 0.8 - _wind * 0.6 + Course.forward(yaw) * 7.0
-		_drift.position = sim.ground.to_world(ahead, 0.25)
-		_drift.emitting = sim.wind.length() > 3.5
+## `lamp` is where the musher's headlamp points.
+func follow(delta: float, sim: SledSim, at: Vector2, yaw: float, team: DogTeam, view: Vector3, lamp: Transform3D) -> void:
+	var travel := Vector3(sim.velocity.x, 0, sim.velocity.y)
+	var front := Course.forward(yaw)
+	for layer in _layers:
+		if layer == _drift:
+			var ground := sim.ground.to_world(at + front * 13.0, 0.4)
+			layer.follow(delta, ground, Vector3(_flow.x, 0, _flow.z), travel, smoothstep(2.5, 9.0, sim.wind.length()))
+		else:
+			layer.follow(delta, view + Vector3(front.x, 0, front.y) * layer.reach() * 0.7, _flow, travel)
+		if _night:
+			layer.light(lamp, 1.0)
 	var speed := sim.speed()
 	var forward := Course.forward(yaw)
 	var right := Course.right(yaw)

@@ -50,6 +50,8 @@ var _from_height := 0.0
 
 func _ready() -> void:
 	_build_stage()
+	Graphics.fit(get_window())
+	get_window().size_changed.connect(func() -> void: Graphics.fit(get_window()))
 	var last := Records.last_plan()
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--trail="):
@@ -119,6 +121,7 @@ func _build_stage() -> void:
 
 func load_trail(p_plan: TrailPlan) -> void:
 	phase = Phase.LOADING
+	Graphics.pace(true)
 	plan = p_plan
 	_set_race_ui(false)
 	_menus.show_loading(0.0)
@@ -155,6 +158,7 @@ func _dress_for_weather() -> void:
 func _show_title() -> void:
 	_reset_run()
 	phase = Phase.TITLE
+	Graphics.pace(false)
 	_title_clock = 0.0
 	_menus.show_title(plan, course, _par, Records.best_for(plan.key()), KennelStore.kennel.team())
 
@@ -196,6 +200,7 @@ func _reset_run() -> void:
 func start_countdown() -> void:
 	_reset_run()
 	phase = Phase.COUNTDOWN
+	Graphics.pace(true)
 	_countdown = COUNTDOWN
 	_menus.show_racing()
 	_set_race_ui(true)
@@ -226,6 +231,7 @@ func open_kennel() -> void:
 		_yard = KennelYard.new(_noise, _sky)
 		add_child(_yard)
 	phase = Phase.KENNEL
+	Graphics.pace(false)
 	_set_race_ui(false)
 	_show_trail(false)
 	_sky.apply_yard()
@@ -253,6 +259,7 @@ func set_paused(paused: bool) -> void:
 	if phase != Phase.COUNTDOWN and phase != Phase.RACING:
 		return
 	get_tree().paused = paused
+	Graphics.pace(not paused)
 	_set_race_ui(not paused)
 	if paused:
 		_menus.show_pause()
@@ -427,7 +434,7 @@ func _process(delta: float) -> void:
 	var at := Vector3(plan.x, lerpf(_from_height, sim.height, t), plan.y)
 	_pose_sled(delta, at, plan, yaw)
 	_team.follow(delta, sim, plan, yaw, _sled.bridle_point())
-	_fx.follow(sim, plan, yaw, _team, _camera.position)
+	_fx.follow(delta, sim, plan, yaw, _team, _camera.position, _sled.lamp_pose())
 	_audio.follow(delta, sim)
 	_wildlife.follow(delta, sim)
 	_touch.calling = phase == Phase.RACING and sim.team.any_distracted()
