@@ -7,8 +7,9 @@ mkdir -p "$out"
 cp build/web/index.js "$out/engine.js"
 cp build/web/index.audio.worklet.js "$out/northwind.audio.worklet.js"
 cp build/web/index.audio.position.worklet.js "$out/northwind.audio.position.worklet.js"
-cp build/web/index.pck "$out/northwind.pck.bin"
-gzip -9 -n -c build/web/index.wasm > "$out/northwind.wasm.gz.bin"
+for part in wasm pck; do
+	gzip -9 -n -c "build/web/index.$part" | base64 | tr -d '\n' > "$out/northwind.$part.txt"
+done
 sed -e "s/__WASM_SIZE__/$(wc -c < build/web/index.wasm | tr -d ' ')/" \
     -e "s/__PCK_SIZE__/$(wc -c < build/web/index.pck | tr -d ' ')/" \
     tools/playtest/index.html > "$out/index.html"

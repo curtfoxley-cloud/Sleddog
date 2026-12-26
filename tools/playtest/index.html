@@ -21,15 +21,19 @@ canvas{display:block;width:100%;height:100%;outline:none}
 <script src="engine.js"></script>
 <script>
 {
-// The engine is stored compressed, because one file of it is too large to host.
+// Some hosts serve only text and web formats, and cap the size of one file. So
+// the engine and the game data are stored as gzip in base64 text.
 const plainFetch = window.fetch.bind(window);
+const packed = { 'northwind.wasm': 'application/wasm', 'northwind.pck': 'application/octet-stream' };
 window.fetch = async (request, options) => {
-  const url = String(request.url || request);
-  if (!url.endsWith('northwind.wasm')) return plainFetch(request, options);
-  const packed = await plainFetch('northwind.wasm.gz.bin', options);
-  if (!packed.ok) return packed;
-  const body = packed.body.pipeThrough(new DecompressionStream('gzip'));
-  return new Response(body, { headers: { 'Content-Type': 'application/wasm' } });
+  const name = String(request.url || request).split('/').pop();
+  if (!packed[name]) return plainFetch(request, options);
+  const answer = await plainFetch(name + '.txt', options);
+  if (!answer.ok) return answer;
+  const text = await answer.text();
+  const bytes = Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+  const body = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+  return new Response(body, { headers: { 'Content-Type': packed[name] } });
 };
 const note = document.getElementById('note');
 const fail = (reason) => {
@@ -43,10 +47,10 @@ if (missing.length) {
   const engine = new Engine({
     canvas: document.getElementById('canvas'),
     executable: 'northwind',
-    mainPack: 'northwind.pck.bin',
+    mainPack: 'northwind.pck',
     canvasResizePolicy: 2,
     focusCanvas: true,
-    fileSizes: { 'northwind.wasm': __WASM_SIZE__, 'northwind.pck.bin': __PCK_SIZE__ },
+    fileSizes: { 'northwind.wasm': __WASM_SIZE__, 'northwind.pck': __PCK_SIZE__ },
   });
   engine.startGame({
     onProgress: (now, total) => { if (total) document.getElementById('fill').style.width = Math.min(100, now / total * 100) + '%'; },
