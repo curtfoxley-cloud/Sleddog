@@ -14,6 +14,8 @@ var _finish := false
 ## Segment kinds to jump to, each with an offset in metres, like creek+20.
 var _spots := PackedStringArray()
 var _touch := false
+var _kennel := false
+var _team := 4
 
 
 func _initialize() -> void:
@@ -26,6 +28,12 @@ func _initialize() -> void:
 			_title = false
 		elif arg.begins_with("--spots="):
 			_spots = arg.get_slice("=", 1).split(",")
+		elif arg == "--kennel":
+			_kennel = true
+		elif arg.begins_with("--team="):
+			_team = int(arg.get_slice("=", 1))
+		elif arg == "--phone":
+			root.content_scale_factor = 1.2
 		elif arg == "--touch":
 			_touch = true
 		elif arg == "--finish":
@@ -38,10 +46,19 @@ func _initialize() -> void:
 
 func _capture() -> void:
 	var race: Node = load("res://src/race/race.tscn").instantiate()
+	# The autoloads load their files on the first frame.
+	await process_frame
+	var dogs := Kennel.create(5)
+	dogs.resize_team(_team)
+	root.get_node("KennelStore").set("kennel", dogs)
 	root.add_child(race)
+	for store in ["KennelStore", "Records"]:
+		root.get_node(store).set("saving", false)
 	race.set("driver", AutoDriver.new())
 	while race.get("phase") != TITLE:
 		await process_frame
+	if _kennel:
+		await _visit_kennel(race)
 	if _title:
 		for i in 6:
 			await process_frame
@@ -69,18 +86,49 @@ func _capture() -> void:
 				if item["kind"] == Course.Obstacle.LOG:
 					sim.place_at(item["s"] - 24.0, 0.0)
 					break
+		if kind == &"wildlife":
+			var seen: Dictionary = sim.course.sightings[1]
+			sim.team.set_seed(3)
+			sim.place_at(seen["s"] - 32.0, 0.0)
+			for runner in sim.team.runners:
+				runner.notice = 0.6
 		if kind == &"spill":
 			sim.tip = 1.3
 		for i in 60:
 			await process_frame
 		await _save(spot)
 	if _finish:
+		var last: SledSim = race.get("sim")
+		last.place_at(last.course.finish_s - 30.0, 0.0)
+		race.set("driver", null)
 		while race.get("phase") != FINISHED:
 			await process_frame
 		for i in 30:
 			await process_frame
 		await _save("finish")
 	quit()
+
+
+func _visit_kennel(race: Node) -> void:
+	race.call("open_kennel")
+	var screen: Node = race.find_children("*", "KennelScreen", true, false)[0]
+	for shot: Array in [["dog", 0], ["pet", 2], ["other", 9]]:
+		screen.call("_pick_dog", shot[1])
+		for i in 150:
+			await process_frame
+		if shot[0] == "pet":
+			screen.call("_give", &"pet")
+			for i in 50:
+				await process_frame
+		await _save("kennel_" + shot[0])
+	screen.call("_show_tab", true)
+	for i in 260:
+		await process_frame
+	await _save("kennel_team")
+	screen.hide()
+	await _save("kennel_yard")
+	screen.show()
+	race.call("close_kennel")
 
 
 func _save(name: String) -> void:

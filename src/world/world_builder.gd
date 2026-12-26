@@ -147,13 +147,16 @@ func _build_far_ground() -> void:
 
 ## Two ridgelines that travel with the camera. See Race for the follow.
 func _build_mountains() -> void:
+	add_child(mountains(course.trail_seed))
+
+
+static func mountains(ridge_seed: int) -> Node3D:
 	var ridge := FastNoiseLite.new()
-	ridge.seed = course.trail_seed + 9
+	ridge.seed = ridge_seed + 9
 	ridge.fractal_octaves = 3
 	ridge.frequency = 0.8
 	var root := Node3D.new()
 	root.name = "Mountains"
-	add_child(root)
 	for layer in 2:
 		var radius := 1500.0 - layer * 420.0
 		var kit := MeshKit.new()
@@ -193,6 +196,7 @@ func _build_mountains() -> void:
 		instance.mesh = kit.build(material)
 		instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		root.add_child(instance)
+	return root
 
 
 # --- Trees ------------------------------------------------------------------
@@ -200,7 +204,7 @@ func _build_mountains() -> void:
 func _build_trees() -> void:
 	var near: Array[ArrayMesh] = []
 	for variant in 3:
-		near.append(_spruce(variant))
+		near.append(spruce(variant))
 	var far := _far_spruce()
 	for chunk: Vector2i in terrain.trees:
 		var center := terrain.origin + (Vector2(chunk) + Vector2(0.5, 0.5)) * Terrain.CHUNK * Terrain.CELL
@@ -258,7 +262,7 @@ func _scatter(mesh: Mesh, poses: Array, anchor: Vector3) -> MultiMeshInstance3D:
 
 
 ## A spruce made of drooping boughs. Snow lies on the upper side of each tier.
-func _spruce(variant: int) -> ArrayMesh:
+static func spruce(variant: int) -> ArrayMesh:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 40 + variant
 	var kit := MeshKit.new()
@@ -475,7 +479,7 @@ func _add_cabins() -> void:
 	for segment in course.segments:
 		if segment["kind"] in [&"straight", &"narrows"] and segment["start"] > 300.0 and spots.size() < 5 and rng.randf() < 0.6:
 			spots.append(segment["start"] + segment["length"] * 0.6)
-	var mesh := _cabin()
+	var mesh := cabin()
 	for s in spots:
 		var side := 1.0 if rng.randf() < 0.5 else -1.0
 		var p := course.offset_point(s, side * (course.half_width_at(s) + 6.4))
@@ -491,7 +495,7 @@ func _add_cabins() -> void:
 		add_child(light)
 
 
-func _cabin() -> ArrayMesh:
+static func cabin() -> ArrayMesh:
 	var kit := MeshKit.new()
 	const LOG_WALL := Color("6e4a30")
 	for row in 8:

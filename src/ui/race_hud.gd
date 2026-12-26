@@ -6,6 +6,7 @@ extends Control
 var sim: SledSim
 var time := 0.0
 var best := 0.0
+var par := 0.0
 var _flash := 0.0
 var _message := ""
 var _message_color := UiKit.SNOW
@@ -40,15 +41,20 @@ func _draw() -> void:
 		return
 	var middle := size.x * 0.5
 	_text(UiKit.clock(time), Vector2(middle, 62), 56, UiKit.SNOW, HORIZONTAL_ALIGNMENT_CENTER, UiKit.BOLD)
-	var goal := "Best %s" % UiKit.clock(best) if best > 0.0 else "Par %s" % UiKit.clock(sim.course.par_time)
+	var goal := "Best %s" % UiKit.clock(best) if best > 0.0 else "Par %s" % UiKit.clock(par)
 	_text(goal, Vector2(middle, 92), 26, UiKit.SNOW, HORIZONTAL_ALIGNMENT_CENTER)
 	_draw_progress(Vector2(34, 44))
 	_draw_team(Vector2(middle, size.y - 46))
+	_draw_dogs(Vector2(middle - minf(size.x * 0.32, 420.0) * 0.5 - 26.0, size.y - 46))
 	if not _turn.is_empty():
 		_draw_turn(Vector2(middle, 158), _turn["turn"], _turn["distance"])
+	# Below the turn arrow on a short phone screen.
+	var line := maxf(size.y * 0.34, 282.0)
 	if _message_life > 0.0:
 		var fade := clampf(_message_life * 3.0, 0.0, 1.0)
-		_text(_message, Vector2(middle, size.y * 0.34), 64, Color(_message_color, fade), HORIZONTAL_ALIGNMENT_CENTER, UiKit.BOLD)
+		_text(_message, Vector2(middle, line), 64, Color(_message_color, fade), HORIZONTAL_ALIGNMENT_CENTER, UiKit.BOLD)
+	if sim.team.any_distracted() and GameInput.device != GameInput.Device.TOUCH:
+		_text("%s: On by!" % ("X" if GameInput.device == GameInput.Device.GAMEPAD else "E"), Vector2(middle, line + 44), 34, UiKit.SNOW, HORIZONTAL_ALIGNMENT_CENTER, UiKit.BOLD)
 
 
 func _draw_progress(at: Vector2) -> void:
@@ -79,6 +85,19 @@ func _draw_team(at: Vector2) -> void:
 	var state := "Dogs are tired. Ease off." if tired else ("Boost!" if sim.boosting else "Stamina")
 	_text(state, Vector2(bar.position.x, bar.position.y - 14.0), 26, UiKit.SNOW, HORIZONTAL_ALIGNMENT_LEFT)
 	_text("%d km/h" % roundi(sim.speed() * 3.6), Vector2(bar.end.x, bar.position.y - 14.0), 34, UiKit.SNOW, HORIZONTAL_ALIGNMENT_RIGHT, UiKit.BOLD)
+
+
+## The team from above, facing right. Each dog fades from blue to red as it tires.
+## A gold ring marks a dog that is looking away.
+func _draw_dogs(front: Vector2) -> void:
+	for i in sim.team.runners.size():
+		var runner := sim.team.runners[i]
+		var at := front + Vector2(-(i / 2) * 27.0 - 10.0, -9.0 if i % 2 == 0 else 9.0)
+		var color := UiKit.RED.lerp(UiKit.GOLD, smoothstep(0.05, 0.3, runner.stamina)).lerp(UiKit.ICE, smoothstep(0.3, 0.6, runner.stamina))
+		_bar(Rect2(at - Vector2(13, 7), Vector2(24, 14)), Color(UiKit.INK, 0.6))
+		_bar(Rect2(at - Vector2(10, 4), Vector2(18, 8)), color)
+		if runner.distracted > 0.0:
+			draw_arc(at + Vector2(-1, 0), 13.0, 0, TAU, 24, UiKit.GOLD, 3.0, true)
 
 
 func _draw_turn(at: Vector2, turn: float, distance: float) -> void:

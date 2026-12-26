@@ -4,7 +4,6 @@
 
 [resource]
 script = ExtResource("1")
-dog_name = "Wren"
 back = Color(0.851, 0.827, 0.776, 1)
 side = Color(0.914, 0.894, 0.851, 1)
 belly = Color(0.984, 0.976, 0.957, 1)

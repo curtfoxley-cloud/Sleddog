@@ -3,7 +3,7 @@ extends Node3D
 ## Runs one trail from loading to the finish. The simulation steps at a fixed
 ## rate. Everything on screen is drawn between the last two steps.
 
-enum Phase { LOADING, TITLE, COUNTDOWN, RACING, FINISHED }
+enum Phase { LOADING, TITLE, COUNTDOWN, RACING, FINISHED, KENNEL }
 
 const COUNTDOWN := 3.0
 
@@ -13,7 +13,7 @@ var terrain: Terrain
 var sim: SledSim
 var time := 0.0
 ## Set this to let the computer drive. Tests and captures use it. Computer runs
-## are not saved as records.
+## are not saved as records, and the dogs learn nothing from them.
 var driver: AutoDriver
 
 var _world: WorldBuilder
@@ -27,6 +27,13 @@ var _noise: NoiseTexture2D
 var _hud: RaceHud
 var _menus: Menus
 var _touch: TouchControls
+var _kennel: KennelScreen
+var _yard: KennelYard
+var _wildlife: Wildlife
+## Par for this trail and this size of team.
+var _par := 0.0
+var _spills := 0
+var _bark_wait := 0.0
 var _countdown := 0.0
 var _coast := 0.0
 var _title_clock := 0.0
@@ -120,6 +127,17 @@ func _build_stage() -> void:
 	_menus.new_trail_pressed.connect(new_trail)
 	_menus.pause_pressed.connect(set_paused.bind(true))
 	_menus.resume_pressed.connect(set_paused.bind(false))
+	_menus.kennel_pressed.connect(open_kennel)
+	_kennel = KennelScreen.new()
+	layer.add_child(_kennel)
+	_kennel.closed.connect(close_kennel)
+	_kennel.dog_picked.connect(func(index: int) -> void:
+		_yard.fill(KennelStore.kennel.dogs)
+		_yard.look_at_dog(index))
+	_kennel.cared.connect(func(kind: StringName) -> void:
+		_yard.react(kind)
+		if kind != &"feed":
+			_audio.voice(&"bark", _yard.focus_size()))
 
 
 func load_trail(trail_seed: int) -> void:
@@ -129,6 +147,8 @@ func load_trail(trail_seed: int) -> void:
 	if _world:
 		_world.queue_free()
 		_world = null
+		_wildlife.queue_free()
+		_wildlife = null
 	sim = null
 	_hud.sim = null
 	await get_tree().process_frame
@@ -141,12 +161,16 @@ func load_trail(trail_seed: int) -> void:
 	await _run_steps(_world.build_steps(), 0.4, 1.0)
 	if driver == null:
 		Records.remember_seed(trail_seed)
-	sim = SledSim.new(course, terrain, load("res://data/standard_sled.tres"))
-	_hud.sim = sim
+	_wildlife = Wildlife.new(terrain)
+	add_child(_wildlife)
+	_show_title()
+
+
+func _show_title() -> void:
 	_reset_run()
 	phase = Phase.TITLE
 	_title_clock = 0.0
-	_menus.show_title(course, Records.best_for(trail_seed))
+	_menus.show_title(course, _par, Records.best_for(course.trail_seed), KennelStore.kennel.team())
 
 
 func _run_steps(steps: Array[Callable], from: float, to: float) -> void:
@@ -159,21 +183,23 @@ func _run_steps(steps: Array[Callable], from: float, to: float) -> void:
 			frame_began = Time.get_ticks_msec()
 
 
+## Every run starts from the kennel as it is now: who is in harness, where, and how
+## rested they are.
 func _reset_run() -> void:
-	sim.held = true
-	sim.place_at(course.start_s, 0.0)
-	sim.stamina = 1.0
-	sim.events.clear()
-	sim.steer = 0.0
-	sim.hike = 0.0
-	sim.brake = 0.0
-	sim.boost = false
+	var team := KennelStore.kennel.team()
+	sim = SledSim.new(course, terrain, load("res://data/standard_sled.tres"), TeamDrive.new(team, course.temperature))
+	_hud.sim = sim
+	_team.hitch(team)
+	_wildlife.reset()
+	_par = course.par_time * TeamRoles.PAR[team.size()]
+	_spills = 0
 	time = 0.0
 	_remember_pose()
 	_team.snap(sim.yaw)
 	_camera.snap(sim)
 	_fx.clear_tracks()
 	_hud.time = 0.0
+	_hud.par = _par
 	_hud.best = Records.best_for(course.trail_seed)
 
 
@@ -186,6 +212,9 @@ func start_countdown() -> void:
 	_menus.show_racing()
 	_set_race_ui(true)
 	_call_count()
+	var singer := _team.howl()
+	if singer:
+		_audio.voice(&"howl", singer.look.size)
 
 
 func _call_count() -> void:
@@ -202,6 +231,32 @@ func restart() -> void:
 func new_trail() -> void:
 	get_tree().paused = false
 	load_trail(randi_range(1, 99999))
+
+
+func open_kennel() -> void:
+	if _yard == null:
+		_yard = KennelYard.new(_noise)
+		add_child(_yard)
+	phase = Phase.KENNEL
+	_set_race_ui(false)
+	_show_trail(false)
+	_menus.hide_all()
+	_yard.fill(KennelStore.kennel.dogs)
+	_yard.enter()
+	_kennel.open()
+
+
+func close_kennel() -> void:
+	_kennel.hide()
+	_yard.hide()
+	_show_trail(true)
+	_camera.make_current()
+	_show_title()
+
+
+func _show_trail(on: bool) -> void:
+	for node: Node3D in [_world, _sled, _team, _fx, _wildlife]:
+		node.visible = on
 
 
 func set_paused(paused: bool) -> void:
@@ -240,7 +295,7 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _physics_process(delta: float) -> void:
-	if sim == null:
+	if sim == null or phase == Phase.KENNEL:
 		return
 	_remember_pose()
 	match phase:
@@ -262,6 +317,7 @@ func _physics_process(delta: float) -> void:
 				sim.hike = GameInput.hike
 				sim.brake = GameInput.brake
 				sim.boost = GameInput.boost
+				sim.on_by = GameInput.take_on_by()
 		Phase.FINISHED:
 			_coast += delta
 			sim.steer = 0.0
@@ -284,11 +340,17 @@ func _finish() -> void:
 	phase = Phase.FINISHED
 	_coast = 0.0
 	var previous := Records.best_for(course.trail_seed)
+	var learned: Array[Dictionary] = []
 	if driver == null:
 		Records.submit(course.trail_seed, time)
+		learned = KennelStore.kennel.finish_race({
+			"seed": course.trail_seed, "time": time, "par": _par, "previous_best": previous,
+			"metres": course.race_length(), "temperature": course.temperature, "spills": _spills,
+		})
+		KennelStore.save()
 	_audio.chime(2.0)
 	_set_race_ui(false)
-	_menus.show_finish(time, course.par_time, previous)
+	_menus.show_finish(time, _par, previous, learned)
 
 
 func _read_events() -> void:
@@ -313,12 +375,23 @@ func _read_events() -> void:
 				_audio.thud(strength * 0.6)
 				_fx.burst(at, strength)
 			SledSim.Event.SPILL:
+				_spills += 1
 				_hud.say("Tipped over", UiKit.RED)
 				_camera.shake(1.0)
 				_audio.thud(1.0)
 				_fx.burst(at, 1.0)
 			SledSim.Event.RECOVER:
 				_remember_pose()
+				if strength > 0.5:
+					_team.shake_off()
+			SledSim.Event.LOOK:
+				var index: int = event[2]
+				var seen: Dictionary = course.sightings[sim.team.last_sighting()]
+				_hud.say("%s sees a %s" % [_team.profiles[index].dog_name, seen["kind"]], UiKit.GOLD, 1.6)
+				_audio.voice(&"bark", _team.dogs[index].look.size)
+			SledSim.Event.CALL:
+				_hud.say("On by!", UiKit.SNOW, 0.8)
+				_audio.whistle()
 	sim.events.clear()
 
 
@@ -333,6 +406,9 @@ func _remember_pose() -> void:
 func _process(delta: float) -> void:
 	if sim == null:
 		return
+	if phase == Phase.KENNEL:
+		_audio.follow(delta, sim)
+		return
 	var t := Engine.get_physics_interpolation_fraction()
 	var plan := _from.lerp(sim.position, t)
 	var yaw := lerp_angle(_from_yaw, sim.yaw, t)
@@ -341,6 +417,9 @@ func _process(delta: float) -> void:
 	_team.follow(delta, sim, plan, yaw, _sled.bridle_point())
 	_fx.follow(sim, plan, yaw, _team, _camera.position)
 	_audio.follow(delta, sim)
+	_wildlife.follow(delta, sim)
+	_touch.calling = phase == Phase.RACING and sim.team.any_distracted()
+	_excite(delta)
 	_camera.follow(delta, sim, at, yaw)
 	if phase == Phase.TITLE:
 		_title_clock += delta
@@ -355,6 +434,18 @@ func _process(delta: float) -> void:
 	var mountains := _world.get_node_or_null("Mountains") as Node3D
 	if mountains:
 		mountains.position = Vector3(_camera.position.x, _camera.position.y * 0.94, _camera.position.z)
+
+
+## Dogs bark while they wait at the line. Vocal and fiery teams bark more.
+func _excite(delta: float) -> void:
+	_bark_wait -= delta
+	if _bark_wait > 0.0 or phase != Phase.COUNTDOWN:
+		return
+	var noise := 0.0
+	for dog in _team.profiles:
+		noise += dog.temperament / 100.0 + (1.0 if &"vocal" in dog.traits else 0.0)
+	_bark_wait = randf_range(0.5, 1.6) / clampf(noise * 0.4, 0.5, 2.0)
+	_audio.voice(&"bark", _team.dogs.pick_random().look.size)
 
 
 func _pose_sled(delta: float, at: Vector3, plan: Vector2, yaw: float) -> void:
@@ -380,8 +471,9 @@ func _title_view() -> void:
 	var forward := Course.forward(sim.yaw)
 	var right := Course.right(sim.yaw)
 	var sway := sin(_title_clock * 0.25) * 0.9
-	var eye := sim.position + forward * 8.1 - right * (1.7 + sway)
-	var focus := sim.position + forward * 2.6 + right * 2.3
+	var reach := _team.reach()
+	var eye := sim.position + forward * (reach + 2.9) - right * (1.7 + sway)
+	var focus := sim.position + forward * (reach - 2.6) + right * 2.3
 	_camera.position = terrain.to_world(eye, 0.95)
 	_camera.look_at(terrain.to_world(focus, 0.95))
 	_camera.fov = 50.0

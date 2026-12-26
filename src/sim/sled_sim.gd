@@ -6,7 +6,8 @@ extends RefCounted
 ## forward toward a target pace. Steering turns the heading, and the runners then
 ## drag the velocity around to match. When they run out of grip, the sled slides.
 
-enum Event { HIT, DRIFT, SPILL, RECOVER, LAND, TIRED }
+## LOOK carries the index of the first dog to look away.
+enum Event { HIT, DRIFT, SPILL, RECOVER, LAND, TIRED, LOOK, CALL }
 
 const SLED_RADIUS := 0.42
 const NOSE := 0.95
@@ -16,12 +17,15 @@ const STUCK_TIME := 2.5
 var tuning: SledTuning
 var course: Course
 var ground: Terrain
+var team: TeamDrive
 
 # Inputs. Set these before each step.
 var steer := 0.0
 var hike := 0.0
 var brake := 0.0
 var boost := false
+## Set this once to call "On by!". The next step clears it.
+var on_by := false
 ## While true the team stands at the line and the sled does not move.
 var held := true
 
@@ -33,7 +37,10 @@ var yaw_rate := 0.0
 var height := 0.0
 var climb_rate := 0.0
 var airborne := false
-var stamina := 1.0
+## The team's mean. Each dog has its own in `team`.
+var stamina: float:
+	get: return team.mean_stamina()
+	set(value): team.set_stamina(value)
 ## 0 is flat on both runners. The sled goes over at 1.
 var tip := 0.0
 var tip_side := 1.0
@@ -60,10 +67,12 @@ var _was_tired := false
 var _air_time := 0.0
 
 
-func _init(p_course: Course, p_ground: Terrain, p_tuning: SledTuning) -> void:
+## With no team, four average dogs pull.
+func _init(p_course: Course, p_ground: Terrain, p_tuning: SledTuning, p_team: TeamDrive = null) -> void:
 	course = p_course
 	ground = p_ground
-	tuning = p_tuning
+	team = p_team if p_team else TeamDrive.standard()
+	tuning = team.tuned(p_tuning)
 	place_at(course.start_s, 0.0)
 
 
@@ -102,6 +111,7 @@ func step(dt: float) -> void:
 	if held:
 		velocity = Vector2.ZERO
 		return
+	_step_team(dt)
 	if spilled > 0.0:
 		_step_spill(dt)
 	else:
@@ -122,13 +132,23 @@ func grip() -> float:
 
 ## The pace the team is trying to hold right now, m/s.
 func target_speed() -> float:
-	var pace := lerpf(tuning.trot_speed, tuning.hike_speed, hike)
+	var pace := lerpf(tuning.trot_speed, tuning.hike_speed, team.hike())
 	if boosting:
 		pace = tuning.boost_speed
-	pace *= lerpf(0.68, 1.0, smoothstep(0.0, tuning.tired_below, stamina))
-	pace *= 1.0 - clampf(slope * 2.2, 0.0, 0.35)
+	pace *= team.pace(tuning.tired_below, course.finish_s - s)
+	pace *= 1.0 - clampf(slope * tuning.climb_slow, 0.0, 0.35)
 	pace *= lerpf(1.0, 0.5, powder)
 	return pace * (1.0 - brake)
+
+
+func _step_team(dt: float) -> void:
+	var first := team.step_attention(dt, course, s)
+	if first >= 0:
+		events.append([Event.LOOK, 1.0, first])
+	if on_by and team.call_on_by():
+		events.append([Event.CALL, 1.0])
+	on_by = false
+	team.step_answers(dt, hike if brake < 0.3 and spilled <= 0.0 else 0.0)
 
 
 func _step_steering(dt: float) -> void:
@@ -137,7 +157,7 @@ func _step_steering(dt: float) -> void:
 	var hold := grip() / maxf(v, 3.0)
 	# Steering right is a negative yaw rate.
 	var want := -_smooth_steer * minf(tuning.max_curvature * v, tuning.oversteer * hold)
-	want += _trail_pull(v, hold) * (1.0 - absf(_smooth_steer))
+	want += (_trail_pull(v, hold) + team.wander() * clampf(v / 8.0, 0.0, 1.0)) * (1.0 - absf(_smooth_steer))
 	if v > 2.0:
 		want -= tuning.self_align * atan2(velocity.dot(Course.right(yaw)), maxf(velocity.dot(Course.forward(yaw)), 0.5))
 	var response := tuning.steer_response * (0.25 if airborne else 1.0)
@@ -173,7 +193,7 @@ func _step_pull(dt: float) -> void:
 		var target := target_speed()
 		var accel := -tuning.gravity * slope * 0.95
 		if along < target:
-			var pull := tuning.boost_pull if boosting else tuning.hike_pull
+			var pull := tuning.boost_pull * team.boost_pull() if boosting else tuning.hike_pull
 			accel += pull * clampf((target - along) / 2.5, 0.0, 1.0)
 			# The team braces on a climb instead of rolling back.
 			if along < 1.0:
@@ -202,10 +222,10 @@ func _step_stamina(dt: float) -> void:
 	elif hike > 0.05 and brake < 0.3 and spilled <= 0.0:
 		effort = tuning.hike_drain * hike
 	if effort > 0.0:
-		stamina -= effort * (1.0 + maxf(slope, 0.0) * tuning.climb_drain) * (1.0 + powder * 0.6) * dt
+		effort *= (1.0 + maxf(slope, 0.0) * tuning.climb_drain) * (1.0 + powder * 0.6)
 	else:
-		stamina += (tuning.rest_recovery if speed() < 3.0 else tuning.trot_recovery) * dt
-	stamina = clampf(stamina, 0.0, 1.0)
+		effort = -(tuning.rest_recovery if speed() < 3.0 else tuning.trot_recovery)
+	team.step_stamina(dt, effort, boosting, tuning.tired_below)
 	var tired := stamina < tuning.tired_below
 	if tired and not _was_tired:
 		events.append([Event.TIRED, 1.0])
