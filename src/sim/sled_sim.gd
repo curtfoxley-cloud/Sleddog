@@ -7,7 +7,7 @@ extends RefCounted
 ## drag the velocity around to match. When they run out of grip, the sled slides.
 
 ## LOOK carries the index of the first dog to look away.
-enum Event { HIT, DRIFT, SPILL, RECOVER, LAND, TIRED, LOOK, CALL }
+enum Event { HIT, DRIFT, SPILL, RECOVER, LAND, TIRED, LOOK, CALL, BREAK, CRACK }
 
 const SLED_RADIUS := 0.42
 const NOSE := 0.95
@@ -56,6 +56,10 @@ var slope := 0.0
 ## 0 on the groomed trail, 1 in deep snow.
 var powder := 0.0
 var on_ice := false
+## Loose snow on the trail under the sled, 0 to 1.
+var soft := 0.0
+## Wind that reaches the sled here, m/s.
+var wind := Vector2.ZERO
 var boosting := false
 ## Sideways speed, m/s, right positive.
 var slide := 0.0
@@ -108,9 +112,15 @@ func step(dt: float) -> void:
 	_hit_cooldown = maxf(_hit_cooldown - dt, 0.0)
 
 	var forward := Course.forward(yaw)
-	var half := course.half_width_at(s)
-	powder = smoothstep(half - 0.2, half + 1.6, absf(lateral))
-	on_ice = course.surface_at(s) == Course.Surface.ICE and powder < 0.5
+	var lane := course.lane_at(s, lateral)
+	var surface := course.surface_at(s, lateral)
+	powder = smoothstep(lane.y - 0.2, lane.y + 1.6, absf(lateral - lane.x))
+	if surface == Course.Surface.ICE and course.clearings[int(s)] > 30.0:
+		# The wind keeps the snow on a big lake thin.
+		powder *= 0.35
+	on_ice = surface == Course.Surface.ICE and powder < 0.5
+	soft = 0.0 if on_ice else maxf(course.conditions.soft, 0.7 if surface == Course.Surface.SOFT else 0.0)
+	wind = course.conditions.wind_at(s) * course.exposures[int(s)]
 	slope = (ground.height_at(position + forward * 1.5) - ground.height_at(position - forward * 1.5)) / 3.0
 
 	if held:
@@ -132,7 +142,7 @@ func step(dt: float) -> void:
 
 func grip() -> float:
 	var base := tuning.ice_grip if on_ice else tuning.packed_grip
-	return lerpf(base, tuning.powder_grip, powder)
+	return lerpf(base, tuning.powder_grip, powder) * course.conditions.grip
 
 
 ## The pace the team is trying to hold right now, m/s.
@@ -142,7 +152,9 @@ func target_speed() -> float:
 		pace = tuning.boost_speed
 	pace *= team.pace(tuning.tired_below, course.finish_s - s)
 	pace *= 1.0 - clampf(slope * tuning.climb_slow, 0.0, 0.35)
-	pace *= lerpf(1.0, 0.5, powder)
+	pace *= lerpf(1.0, 0.5, powder) * course.conditions.pace
+	pace *= tuning.ice_glide if on_ice else 1.0 - tuning.soft_slow * soft
+	pace *= 1.0 - clampf(-wind.dot(Course.forward(yaw)) * Conditions.WIND_SLOW, -0.12, 0.25)
 	return pace * (1.0 - brake)
 
 
@@ -177,8 +189,8 @@ func _step_steering(dt: float) -> void:
 ## trail. They cannot take a sharp turn alone.
 func _trail_pull(v: float, hold: float) -> float:
 	var ahead := s + 5.0 + v * 0.55
-	var half := course.half_width_at(ahead)
-	var goal := course.offset_point(ahead, clampf(lateral * 0.9, -half + 1.0, half - 1.0))
+	var lane := course.lane_at(ahead, lateral)
+	var goal := course.offset_point(ahead, clampf(lane.x + (lateral - lane.x) * 0.9, lane.x - lane.y + 1.0, lane.x + lane.y - 1.0))
 	var to_goal := goal - position
 	var error := Course.forward(yaw).angle_to(to_goal)
 	# Vector2 angles grow clockwise from above here, which is a right turn.
@@ -212,6 +224,9 @@ func _step_pull(dt: float) -> void:
 		along = maxf(along, 0.0)
 		var hold := grip() * dt
 		slide -= clampf(slide * minf(9.0 * dt, 1.0), -hold, hold)
+		# A gust shoves the sled across the trail. The runners soak up part of it.
+		if along > 1.0:
+			slide += wind.dot(right) * Conditions.WIND_PUSH * dt
 	velocity = forward * along + right * slide
 
 
@@ -227,7 +242,7 @@ func _step_stamina(dt: float) -> void:
 	elif hike > 0.05 and brake < 0.3 and spilled <= 0.0:
 		effort = tuning.hike_drain * hike
 	if effort > 0.0:
-		effort *= (1.0 + maxf(slope, 0.0) * tuning.climb_drain) * (1.0 + powder * 0.6)
+		effort *= (1.0 + maxf(slope, 0.0) * tuning.climb_drain) * (1.0 + powder * 0.6 + soft * 0.35) * course.conditions.drain
 	else:
 		effort = -(tuning.rest_recovery if speed() < 3.0 else tuning.trot_recovery)
 	team.step_stamina(dt, effort, boosting, tuning.tired_below)
@@ -276,6 +291,10 @@ func _step_collisions() -> void:
 					_hit_cooldown = HIT_COOLDOWN
 					events.append([Event.DRIFT, clampf(speed() / 10.0, 0.2, 1.0)])
 				break
+			if item["kind"] in [Course.Obstacle.THIN_ICE, Course.Obstacle.CRACK]:
+				if _hit_cooldown <= 0.0 and not airborne:
+					_cross_bad_ice(item["kind"])
+				break
 			if airborne and height > ground.height_at(position) + 0.55:
 				break
 			var normal := away / distance if distance > 0.001 else -Course.forward(yaw)
@@ -291,6 +310,24 @@ func _step_collisions() -> void:
 					_hit_cooldown = HIT_COOLDOWN
 					events.append([Event.HIT, force])
 			break
+
+
+## Bad ice costs speed and never holds the sled.
+func _cross_bad_ice(kind: Course.Obstacle) -> void:
+	_hit_cooldown = HIT_COOLDOWN
+	var force := clampf(speed() / 12.0, 0.2, 1.0)
+	if kind == Course.Obstacle.CRACK:
+		velocity *= 0.86
+		climb_rate += 0.8
+		tip += 0.15 * force
+		events.append([Event.CRACK, force])
+		return
+	# Cold water saps the dogs as well.
+	velocity *= 0.5
+	tip += 0.2 * force
+	for runner in team.runners:
+		runner.stamina = maxf(runner.stamina - 0.07, 0.0)
+	events.append([Event.BREAK, force])
 
 
 func _step_tip(dt: float) -> void:
@@ -345,13 +382,15 @@ func _step_rescue(dt: float) -> void:
 func _clear_spot() -> Vector2:
 	for ahead in range(0, 13):
 		var along := minf(s + ahead, course.length() - 10.0)
-		var room := course.half_width_at(along) - 0.6
+		var lane := course.lane_at(along, lateral)
+		var room := lane.y - 0.6
 		for i in 9:
 			# Try the middle first, then work outward on both sides.
-			var offset := room * ceilf(i * 0.5) / 4.0 * (1.0 if i % 2 == 0 else -1.0)
+			var offset := lane.x + room * ceilf(i * 0.5) / 4.0 * (1.0 if i % 2 == 0 else -1.0)
 			if _is_clear(along, offset):
 				return Vector2(along, offset)
-	return Vector2(minf(s + 13.0, course.length() - 10.0), 0.0)
+	var last := minf(s + 13.0, course.length() - 10.0)
+	return Vector2(last, course.lane_at(last, lateral).x)
 
 
 func _is_clear(along: float, offset: float) -> bool:
@@ -359,7 +398,7 @@ func _is_clear(along: float, offset: float) -> bool:
 	var to := course.offset_point(minf(along + 6.0, course.length()), offset)
 	for near: float in [0.0, 6.0]:
 		for item in ground.colliders_near(along + near):
-			if item["kind"] == Course.Obstacle.DRIFT:
+			if item["kind"] in [Course.Obstacle.DRIFT, Course.Obstacle.THIN_ICE, Course.Obstacle.CRACK]:
 				continue
 			var pair := Geometry2D.get_closest_points_between_segments(from, to, item["a"], item["b"])
 			if pair[0].distance_to(pair[1]) < item["radius"] + SLED_RADIUS + 0.25:

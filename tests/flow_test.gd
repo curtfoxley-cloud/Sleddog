@@ -74,6 +74,23 @@ func _visit_kennel(race: Node) -> void:
 	_check(race.get("sim").stamina < 1.0, "tired dogs start with less stamina")
 
 
+func _choose_trail(race: Node) -> void:
+	_button(race, "Choose trail").pressed.emit()
+	await process_frame
+	_check(_button(race, "Make this trail") != null, "the trail choices open")
+	for choice: String in ["Yukon", "Blizzard", "Night"]:
+		_button(race, choice).pressed.emit()
+	_button(race, "Make this trail").pressed.emit()
+	await process_frame
+	_check(await _until(race, TITLE, 600), "the chosen trail loads")
+	var course: Course = race.get("course")
+	_check(course.region == &"yukon" and course.conditions.weather == &"blizzard" and course.conditions.time == &"night", "the trail matches the choices")
+	_button(race, "New trail").pressed.emit()
+	await process_frame
+	await _until(race, TITLE, 600)
+	_check(race.get("course").region == &"yukon", "the next new trail keeps the choices")
+
+
 func _walk() -> void:
 	var race: Node = load("res://src/race/race.tscn").instantiate()
 	for store in ["KennelStore", "Records"]:
@@ -109,6 +126,7 @@ func _walk() -> void:
 	await process_frame
 	_check(await _until(race, TITLE, 600), "a new trail loads")
 	_check(race.get("course").trail_seed != first, "the new trail has a new seed")
+	await _choose_trail(race)
 	await _visit_kennel(race)
 	print("FAILED: %d" % _failures if _failures else "ALL PASSED")
 	quit(1 if _failures else 0)

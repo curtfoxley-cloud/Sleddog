@@ -16,6 +16,8 @@ var _spots := PackedStringArray()
 var _touch := false
 var _kennel := false
 var _team := 4
+## Frames drawn before each picture. Falling snow needs about 60 to fill the air.
+var _settle := 5
 
 
 func _initialize() -> void:
@@ -32,6 +34,8 @@ func _initialize() -> void:
 			_kennel = true
 		elif arg.begins_with("--team="):
 			_team = int(arg.get_slice("=", 1))
+		elif arg.begins_with("--settle="):
+			_settle = int(arg.get_slice("=", 1))
 		elif arg == "--phone":
 			root.content_scale_factor = 1.2
 		elif arg == "--touch":
@@ -81,6 +85,17 @@ func _capture() -> void:
 				sim.place_at(segment["start"] + spot.get_slice("+", 1).to_float() - 30.0, 0.0)
 				sim.velocity = Course.forward(sim.yaw) * 11.0
 				break
+		if kind == &"sea":
+			# The spot on the trail where the shore is closest.
+			var ground: Terrain = sim.ground
+			var best := INF
+			for i in range(100, int(sim.course.finish_s), 5):
+				for side: float in [-1.0, 1.0]:
+					for off in range(20, 90, 5):
+						if off < best and ground.land_at(sim.course.offset_point(i, side * off)) < ground.sea_level:
+							best = off
+							sim.place_at(i - 25.0, 0.0)
+			print("shore is %.0f m away" % best)
 		if kind == &"log":
 			for item in sim.course.obstacles:
 				if item["kind"] == Course.Obstacle.LOG:
@@ -133,7 +148,7 @@ func _visit_kennel(race: Node) -> void:
 
 func _save(name: String) -> void:
 	RenderingServer.render_loop_enabled = true
-	for i in 5:
+	for i in _settle:
 		await process_frame
 	await RenderingServer.frame_post_draw
 	root.get_texture().get_image().save_png("%s/%s.png" % [_out, name])

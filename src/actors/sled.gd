@@ -15,6 +15,7 @@ var _musher: Node3D
 var _torso: Node3D
 var _head: Node3D
 var _legs: Node3D
+var _lamp: SpotLight3D
 var _lean := 0.0
 var _crouch := 0.0
 var _clock := 0.0
@@ -38,6 +39,22 @@ func _ready() -> void:
 	_head.position = Vector3(0, 0.62, -0.03)
 	_torso.add_child(_head)
 	_add(_head, _head_mesh())
+	_lamp = SpotLight3D.new()
+	_lamp.position = Vector3(0, 0.14, -0.2)
+	_lamp.rotation.x = 0.02
+	_lamp.light_color = Color("fff0d2")
+	_lamp.light_energy = 3.6
+	_lamp.spot_range = 75.0
+	_lamp.spot_angle = 38.0
+	_lamp.spot_attenuation = 0.45
+	_lamp.spot_angle_attenuation = 0.35
+	_lamp.hide()
+	_head.add_child(_lamp)
+
+
+## The musher's headlamp.
+func light_lamp(on: bool) -> void:
+	_lamp.visible = on
 
 
 ## Where the gangline ties on.

@@ -6,6 +6,8 @@ extends RefCounted
 var pace := 1.0
 ## Boosts on open trail and rests the dogs only when it must, like a keen player.
 var push := false
+## Which way to go around an island: -1 is left and 1 is right.
+var route := 1.0
 var _aim := 0.0
 
 
@@ -23,7 +25,8 @@ func drive(sim: SledSim, dt: float) -> void:
 	var safe := 99.0
 	for ahead in range(0, 44, 3):
 		var at := sim.s + ahead
-		var hold := sim.tuning.ice_grip if course.surface_at(at) == Course.Surface.ICE else sim.tuning.packed_grip
+		var hold := sim.tuning.ice_grip if course.surface_at(at, route) == Course.Surface.ICE else sim.tuning.packed_grip
+		hold *= course.conditions.grip
 		var corner := sqrt(hold * 0.85 / maxf(absf(course.curvature_at(at)), 0.002))
 		safe = minf(safe, sqrt(corner * corner + 2.0 * 3.5 * ahead))
 	safe *= pace
@@ -37,20 +40,44 @@ func drive(sim: SledSim, dt: float) -> void:
 		sim.boost = bend < 0.012 and sim.brake == 0.0 and sim.stamina > (0.25 if sim.boosting else 0.45)
 
 
-## Moves to the open side of the next obstacle.
+## Aims for the widest gap past the next obstacles.
 func _pick_line(sim: SledSim, dt: float) -> float:
 	var course := sim.course
-	var line := 0.0
+	# Head for the chosen side of an island well before it starts.
+	var lane := course.lane_at(sim.s + 14.0, route)
+	var line := lane.x
+	var first := -1.0
+	var walls: Array[Vector2] = []
 	for item in course.obstacles:
-		var ahead: float = item["s"] - sim.s
-		if ahead < -1.0 or ahead > 34.0 or absf(item["lateral"]) > course.half_width_at(item["s"]):
+		var at: float = item["s"]
+		if at < sim.s - 1.0 or at > sim.s + 34.0 or absf(item["lateral"]) > course.half_width_at(at):
 			continue
-		var half := course.half_width_at(item["s"])
-		var lateral: float = item["lateral"]
-		var open := -1.0 if lateral > 0.0 else 1.0
-		if item["kind"] == Course.Obstacle.LOG:
-			open = -signf(course.locate(item["b"], item["s"]).y)
-		line = (lateral + open * item["radius"] + open * half) * 0.5
-		break
+		if first < 0.0:
+			first = at
+			lane = course.lane_at(at, route)
+		if at > first + 9.0 or course.lane_at(at, item["lateral"]).x * lane.x < 0.0:
+			continue
+		var low: float = item["lateral"] - item["radius"]
+		var high: float = item["lateral"] + item["radius"]
+		if item["kind"] in [Course.Obstacle.LOG, Course.Obstacle.CRACK]:
+			if item["side"] > 0.0:
+				high = 99.0
+			else:
+				low = -99.0
+		walls.append(Vector2(low, high))
+	if not walls.is_empty():
+		walls.sort_custom(func(a: Vector2, b: Vector2) -> bool: return a.x < b.x)
+		walls.append(Vector2(lane.x + lane.y, 99.0))
+		var edge := lane.x - lane.y
+		var best := -INF
+		for wall in walls:
+			var gap := wall.x - edge
+			# A wide gap is good. A long way across the trail is not.
+			var middle := clampf(sim.lateral, edge + minf(gap * 0.5, 2.0), wall.x - minf(gap * 0.5, 2.0))
+			var score := minf(gap, 4.0) - absf(middle - sim.lateral) * 0.3
+			if gap > 0.0 and score > best:
+				best = score
+				line = middle
+			edge = maxf(edge, wall.y)
 	_aim = move_toward(_aim, line, dt * 4.0)
 	return _aim

@@ -13,6 +13,9 @@ var _thud: AudioStreamPlayer
 var _tone: AudioStreamPlayer
 var _whistle: AudioStreamPlayer
 var _voices := {}
+var _crack: AudioStreamPlayer
+var _rain: AudioStreamPlayer
+var _raining := false
 var _step := 0.0
 var _next_paw := 0
 var _rng := RandomNumberGenerator.new()
@@ -29,8 +32,14 @@ func _ready() -> void:
 	_tone = _player(_chime(), -12.0)
 	_whistle = _player(_call(), -14.0)
 	_voices = {&"howl": _player(_howl(), -15.0), &"bark": _player(_bark(), -13.0)}
-	for loop: AudioStreamPlayer in [_runners, _wind, _panting]:
+	_crack = _player(_ice_crack(), -8.0)
+	_rain = _player(_noise_loop(1.5, 0.9, 0.5), -60.0)
+	for loop: AudioStreamPlayer in [_runners, _wind, _panting, _rain]:
 		loop.play()
+
+
+func set_weather(conditions: Conditions) -> void:
+	_raining = conditions.weather == &"freezing_rain"
 
 
 func follow(dt: float, sim: SledSim) -> void:
@@ -38,8 +47,10 @@ func follow(dt: float, sim: SledSim) -> void:
 	var scrape := clampf(speed / 14.0, 0.0, 1.0) * (0.0 if sim.airborne else 1.0)
 	scrape += (absf(sim.slide) * 0.25 + sim.brake * 0.4) * clampf(speed / 5.0, 0.0, 1.0)
 	_fade(_runners, scrape * 0.32, dt)
-	_runners.pitch_scale = clampf(0.6 + speed * 0.04 + (0.35 if sim.on_ice else 0.0) - sim.powder * 0.25, 0.3, 2.0)
-	_fade(_wind, 0.12 + speed * speed * 0.0016, dt)
+	_runners.pitch_scale = clampf(0.6 + speed * 0.04 + (0.35 if sim.on_ice else 0.0) - maxf(sim.powder, sim.soft) * 0.25, 0.3, 2.0)
+	_fade(_wind, 0.12 + speed * speed * 0.0016 + sim.wind.length() * 0.045, dt)
+	_wind.pitch_scale = 1.0 + sim.wind.length() * 0.025
+	_fade(_rain, 0.07 if _raining else 0.0, dt)
 	_fade(_panting, 0.05 + (1.0 - sim.stamina) * 0.16, dt)
 	_panting.pitch_scale = 0.9 + (1.0 - sim.stamina) * 0.35
 	_step += dt * clampf(speed * 1.15, 0.0, 15.0)
@@ -57,6 +68,13 @@ func thud(strength: float) -> void:
 	_thud.pitch_scale = lerpf(1.5, 0.8, strength)
 	_thud.volume_db = lerpf(-16.0, -2.0, strength)
 	_thud.play()
+
+
+## Ice that gives way.
+func crack(strength: float) -> void:
+	_crack.pitch_scale = lerpf(1.4, 0.85, strength)
+	_crack.volume_db = lerpf(-14.0, -4.0, strength)
+	_crack.play()
 
 
 ## The musher's call: two rising notes.
@@ -131,6 +149,19 @@ func _hit(seconds: float, low: float, decay: float) -> AudioStreamWAV:
 		smooth += (_rng.randf_range(-1.0, 1.0) - smooth) * low
 		raw.append((smooth * 1.6 + sin(TAU * 70.0 * t) * 0.5) * exp(-t * decay) * minf(t * 600.0, 1.0))
 	return _wave(raw, 0.9, false)
+
+
+## A sharp snap, then a falling ping, as a sheet of ice makes.
+func _ice_crack() -> AudioStreamWAV:
+	var raw := PackedFloat32Array()
+	var phase := 0.0
+	for i in int(0.7 * RATE):
+		var t := float(i) / RATE
+		phase += TAU * (420.0 + 1900.0 * exp(-t * 16.0)) / RATE
+		var snap := _rng.randf_range(-1.0, 1.0) * exp(-t * 55.0)
+		var chips := _rng.randf_range(-1.0, 1.0) * exp(-t * 9.0) * (1.0 if fposmod(t * 23.0, 1.0) < 0.12 else 0.0)
+		raw.append(snap + sin(phase) * exp(-t * 9.0) * 0.45 + chips * 0.5)
+	return _wave(raw, 0.8, false)
 
 
 func _chime() -> AudioStreamWAV:

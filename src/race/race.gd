@@ -8,6 +8,7 @@ enum Phase { LOADING, TITLE, COUNTDOWN, RACING, FINISHED, KENNEL }
 const COUNTDOWN := 3.0
 
 var phase := Phase.LOADING
+var plan: TrailPlan
 var course: Course
 var terrain: Terrain
 var sim: SledSim
@@ -22,7 +23,7 @@ var _team: DogTeam
 var _camera: ChaseCamera
 var _fx: SnowFx
 var _audio: SledAudio
-var _sun: DirectionalLight3D
+var _sky: Atmosphere
 var _noise: NoiseTexture2D
 var _hud: RaceHud
 var _menus: Menus
@@ -30,6 +31,9 @@ var _touch: TouchControls
 var _kennel: KennelScreen
 var _yard: KennelYard
 var _wildlife: Wildlife
+## Forks that the player has been told about.
+var _forks_called := 0
+var _gust_called := -1000.0
 ## Par for this trail and this size of team.
 var _par := 0.0
 var _spills := 0
@@ -46,11 +50,14 @@ var _from_height := 0.0
 
 func _ready() -> void:
 	_build_stage()
-	var trail_seed := Records.last_seed
+	var last := Records.last_plan()
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--trail="):
-			trail_seed = int(arg.get_slice("=", 1))
-	load_trail(trail_seed if trail_seed > 0 else 2026)
+			last.trail_seed = int(arg.get_slice("=", 1))
+		for key: String in ["region", "weather", "time"]:
+			if arg.begins_with("--%s=" % key):
+				last.set(key, StringName(arg.get_slice("=", 1)))
+	load_trail(TrailPlan.create(last.trail_seed, last.region, last.weather, last.time))
 
 
 # --- Setup ------------------------------------------------------------------
@@ -67,41 +74,8 @@ func _build_stage() -> void:
 	_noise.height = 256
 	_noise.generate_mipmaps = true
 
-	var sky_material := ShaderMaterial.new()
-	sky_material.shader = preload("res://shaders/winter_sky.gdshader")
-	sky_material.set_shader_parameter("noise", _noise)
-	var environment := Environment.new()
-	environment.background_mode = Environment.BG_SKY
-	environment.sky = Sky.new()
-	environment.sky.sky_material = sky_material
-	environment.sky.radiance_size = Sky.RADIANCE_SIZE_64
-	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	environment.ambient_light_color = Color("9fbbe6")
-	environment.ambient_light_energy = 0.5
-	environment.fog_enabled = true
-	environment.fog_light_color = Color("c3cfe6")
-	environment.fog_density = 0.0036
-	environment.fog_sun_scatter = 0.25
-	environment.fog_sky_affect = 0.0
-	environment.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-	environment.tonemap_white = 1.6
-	var holder := WorldEnvironment.new()
-	holder.environment = environment
-	add_child(holder)
-
-	_sun = DirectionalLight3D.new()
-	_sun.light_color = Color("ffd9ae")
-	_sun.light_energy = 0.92
-	_sun.shadow_enabled = true
-	_sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
-	_sun.directional_shadow_split_1 = 0.22
-	_sun.directional_shadow_max_distance = 80.0
-	_sun.shadow_bias = 0.05
-	_sun.shadow_normal_bias = 1.5
-	add_child(_sun)
-	# A low sun ahead and to the right gives long shadows across the trail.
-	_sun.look_at_from_position(Vector3(0.75, 0.36, -0.62), Vector3.ZERO)
-
+	_sky = Atmosphere.new(_noise)
+	add_child(_sky)
 	_sled = Sled.new()
 	add_child(_sled)
 	_team = DogTeam.new()
@@ -128,6 +102,9 @@ func _build_stage() -> void:
 	_menus.pause_pressed.connect(set_paused.bind(true))
 	_menus.resume_pressed.connect(set_paused.bind(false))
 	_menus.kennel_pressed.connect(open_kennel)
+	_menus.trail_chosen.connect(func(region: StringName, weather: StringName, time_of_day: StringName) -> void:
+		Records.remember_choices(region, weather, time_of_day)
+		new_trail())
 	_kennel = KennelScreen.new()
 	layer.add_child(_kennel)
 	_kennel.closed.connect(close_kennel)
@@ -140,8 +117,9 @@ func _build_stage() -> void:
 			_audio.voice(&"bark", _yard.focus_size()))
 
 
-func load_trail(trail_seed: int) -> void:
+func load_trail(p_plan: TrailPlan) -> void:
 	phase = Phase.LOADING
+	plan = p_plan
 	_set_race_ui(false)
 	_menus.show_loading(0.0)
 	if _world:
@@ -153,24 +131,32 @@ func load_trail(trail_seed: int) -> void:
 	_hud.sim = null
 	await get_tree().process_frame
 	await get_tree().process_frame
-	course = CourseGenerator.new().generate(trail_seed)
+	course = plan.build()
 	terrain = Terrain.new(course)
 	await _run_steps(terrain.build_steps(), 0.05, 0.4)
-	_world = WorldBuilder.new(terrain, _noise)
+	_world = WorldBuilder.new(terrain, _noise, _sky)
 	add_child(_world)
 	await _run_steps(_world.build_steps(), 0.4, 1.0)
 	if driver == null:
-		Records.remember_seed(trail_seed)
+		Records.remember_plan(plan)
 	_wildlife = Wildlife.new(terrain)
 	add_child(_wildlife)
+	_dress_for_weather()
 	_show_title()
+
+
+func _dress_for_weather() -> void:
+	_sky.apply(course.conditions)
+	_fx.set_weather(course.conditions, _sky.paint)
+	_audio.set_weather(course.conditions)
+	_sled.light_lamp(course.conditions.time == &"night")
 
 
 func _show_title() -> void:
 	_reset_run()
 	phase = Phase.TITLE
 	_title_clock = 0.0
-	_menus.show_title(course, _par, Records.best_for(course.trail_seed), KennelStore.kennel.team())
+	_menus.show_title(plan, course, _par, Records.best_for(plan.key()), KennelStore.kennel.team())
 
 
 func _run_steps(steps: Array[Callable], from: float, to: float) -> void:
@@ -187,12 +173,14 @@ func _run_steps(steps: Array[Callable], from: float, to: float) -> void:
 ## rested they are.
 func _reset_run() -> void:
 	var team := KennelStore.kennel.team()
-	sim = SledSim.new(course, terrain, load("res://data/standard_sled.tres"), TeamDrive.new(team, course.temperature))
+	sim = SledSim.new(course, terrain, load("res://data/standard_sled.tres"), TeamDrive.new(team, course.conditions.temperature))
 	_hud.sim = sim
 	_team.hitch(team)
 	_wildlife.reset()
 	_par = course.par_time * TeamRoles.PAR[team.size()]
 	_spills = 0
+	_forks_called = 0
+	_gust_called = -1000.0
 	time = 0.0
 	_remember_pose()
 	_team.snap(sim.yaw)
@@ -200,7 +188,7 @@ func _reset_run() -> void:
 	_fx.clear_tracks()
 	_hud.time = 0.0
 	_hud.par = _par
-	_hud.best = Records.best_for(course.trail_seed)
+	_hud.best = Records.best_for(plan.key())
 
 
 # --- Flow -------------------------------------------------------------------
@@ -230,16 +218,17 @@ func restart() -> void:
 
 func new_trail() -> void:
 	get_tree().paused = false
-	load_trail(randi_range(1, 99999))
+	load_trail(TrailPlan.create(randi_range(1, 99999), Records.region, Records.weather, Records.time))
 
 
 func open_kennel() -> void:
 	if _yard == null:
-		_yard = KennelYard.new(_noise)
+		_yard = KennelYard.new(_noise, _sky)
 		add_child(_yard)
 	phase = Phase.KENNEL
 	_set_race_ui(false)
 	_show_trail(false)
+	_sky.apply_yard()
 	_menus.hide_all()
 	_yard.fill(KennelStore.kennel.dogs)
 	_yard.enter()
@@ -251,6 +240,7 @@ func close_kennel() -> void:
 	_yard.hide()
 	_show_trail(true)
 	_camera.make_current()
+	_dress_for_weather()
 	_show_title()
 
 
@@ -333,19 +323,32 @@ func _physics_process(delta: float) -> void:
 			time -= delta * clampf((sim.s - course.finish_s) / maxf(sim.s - before_s, 0.001), 0.0, 1.0)
 			_finish()
 		_hud.time = time
+		_call_ahead()
 	_read_events()
+
+
+## Names the routes before a fork, and warns when a strong wind meets open ground.
+func _call_ahead() -> void:
+	if _forks_called < course.forks.size() and course.forks[_forks_called]["start"] - sim.s < 25.0:
+		var icy_left: bool = course.forks[_forks_called]["ice_side"] < 0.0
+		_forks_called += 1
+		_hud.say("Left: ice.  Right: trail." if icy_left else "Left: trail.  Right: ice.", UiKit.ICE, 3.0)
+	elif sim.wind.length() > 9.0 and sim.s - _gust_called > 420.0:
+		_gust_called = sim.s
+		var across := sim.wind.dot(Course.right(sim.yaw))
+		_hud.say("Wind from the left" if across > 5.0 else ("Wind from the right" if across < -5.0 else ("Headwind" if sim.wind.dot(Course.forward(sim.yaw)) < 0.0 else "Tailwind")), UiKit.SNOW, 1.6)
 
 
 func _finish() -> void:
 	phase = Phase.FINISHED
 	_coast = 0.0
-	var previous := Records.best_for(course.trail_seed)
+	var previous := Records.best_for(plan.key())
 	var learned: Array[Dictionary] = []
 	if driver == null:
-		Records.submit(course.trail_seed, time)
+		Records.submit(plan.key(), time)
 		learned = KennelStore.kennel.finish_race({
 			"seed": course.trail_seed, "time": time, "par": _par, "previous_best": previous,
-			"metres": course.race_length(), "temperature": course.temperature, "spills": _spills,
+			"metres": course.race_length(), "temperature": course.conditions.temperature, "spills": _spills,
 		})
 		KennelStore.save()
 	_audio.chime(2.0)
@@ -370,6 +373,15 @@ func _read_events() -> void:
 				_camera.shake(0.45)
 				_audio.thud(0.2)
 				_fx.burst(at, 0.9)
+			SledSim.Event.BREAK:
+				_hud.say("Broke through!", UiKit.ICE)
+				_camera.shake(0.8)
+				_audio.crack(1.0)
+				_audio.thud(0.7)
+				_fx.burst(at, 1.0)
+			SledSim.Event.CRACK:
+				_camera.shake(0.35)
+				_audio.crack(0.5)
 			SledSim.Event.LAND:
 				_camera.shake(0.25 + strength * 0.5)
 				_audio.thud(strength * 0.6)
@@ -431,6 +443,7 @@ func _process(delta: float) -> void:
 		_title_view()
 		_camera_blend = minf(_camera_blend + delta / 1.8, 1.0)
 		_camera.global_transform = _camera.global_transform.interpolate_with(chase, smoothstep(0.0, 1.0, _camera_blend))
+	_sky.follow(_camera.position, sim.s)
 	var mountains := _world.get_node_or_null("Mountains") as Node3D
 	if mountains:
 		mountains.position = Vector3(_camera.position.x, _camera.position.y * 0.94, _camera.position.z)

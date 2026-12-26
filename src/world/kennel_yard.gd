@@ -21,9 +21,9 @@ var _visit := {}
 var _next_visit := 3.0
 
 
-func _init(noise: NoiseTexture2D) -> void:
+func _init(noise: NoiseTexture2D, sky: Atmosphere) -> void:
 	_build_ground(noise)
-	add_child(WorldBuilder.mountains(4))
+	add_child(WorldBuilder.mountains(4, sky.ridge_material()))
 	_build_edges()
 	_camera = Camera3D.new()
 	_camera.near = 0.1
