@@ -101,7 +101,7 @@ func set_weather(conditions: Conditions, paint: Color) -> void:
 		_layer(3600, Vector3(52, 20, 52), 0.11, 0.012, Color(paint, 0.8))
 	if storm > 0.0 and speed > 7.0:
 		# Curtains of fine snow that the gusts throw across the view.
-		_layer(300, Vector3(60, 16, 60), 3.0, 0.14, Color(paint, 0.2))
+		_layer(300, Vector3(60, 16, 60), 2.6, 0.08, Color(paint, 0.24)).keep_off(7.0, 15.0)
 	if speed > 7.0:
 		_drift = _layer(420 if storm > 0.0 else 260, Vector3(40, 0.9, 40), 0.4, 0.13, Color(paint, 0.5 if storm > 0.0 else 0.28))
 

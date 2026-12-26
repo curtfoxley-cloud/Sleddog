@@ -40,6 +40,11 @@ func follow(delta: float, center: Vector3, flow: Vector3, travel: Vector3, stren
 		_look.set_shader_parameter("tint", Color(_tint, _tint.a * strength))
 
 
+## Keeps large sheets away from the camera.
+func keep_off(gone: float, full: float) -> void:
+	_look.set_shader_parameter("near_fade", Vector2(gone, full))
+
+
 ## How far the layer extends from its center.
 func reach() -> float:
 	return minf(_box.x, _box.z) * 0.5

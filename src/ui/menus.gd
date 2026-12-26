@@ -33,6 +33,9 @@ var _gains: Control
 var _gain_rows: VBoxContainer
 var _pause_button: Button
 var _setup: TrailSetup
+var _crash: Control
+var _crash_button: Button
+var _crash_text: Label
 
 
 func _init() -> void:
@@ -46,6 +49,7 @@ func _ready() -> void:
 	_build_loading()
 	_build_pause()
 	_build_finish()
+	_build_crash()
 	_setup = TrailSetup.new()
 	add_child(_setup)
 	_setup.done.connect(func(region: StringName, weather: StringName, time: StringName) -> void: trail_chosen.emit(region, weather, time))
@@ -68,7 +72,7 @@ func _process(_delta: float) -> void:
 
 
 func hide_all() -> void:
-	for screen: Control in [_title, _loading, _pause, _finish, _pause_button, _setup]:
+	for screen: Control in [_title, _loading, _pause, _finish, _pause_button, _setup, _crash]:
 		screen.hide()
 
 
@@ -92,6 +96,7 @@ func show_title(plan: TrailPlan, course: Course, par: float, best: float, team: 
 	_title_info.text += "\n%d dogs. %s." % [team.size(), leaders]
 	if worn:
 		_title_info.text += " %d need%s rest." % [worn, "s" if worn == 1 else ""]
+	_crash_button.visible = CrashReport.waiting()
 	_title.show()
 	_race_button.grab_focus()
 
@@ -174,6 +179,10 @@ func _build_title() -> void:
 		each.custom_minimum_size.x = 196
 	_title_help = UiKit.label("", 28)
 	column.add_child(_title_help)
+	_crash_button = UiKit.small_button("Why did it crash?")
+	_crash_button.size_flags_horizontal = SIZE_SHRINK_BEGIN
+	_crash_button.pressed.connect(_show_crash)
+	column.add_child(_crash_button)
 
 
 func _build_loading() -> void:
@@ -249,6 +258,52 @@ func _build_finish() -> void:
 	_gain_rows = VBoxContainer.new()
 	_gain_rows.add_theme_constant_override("separation", 6)
 	list.add_child(_gain_rows)
+
+
+## What Android says about the last crash. The player can copy it and send it on.
+func _build_crash() -> void:
+	_crash = _screen()
+	var back := ColorRect.new()
+	back.color = Color(UiKit.INK, 0.96)
+	back.set_anchors_preset(PRESET_FULL_RECT)
+	_crash.add_child(back)
+	var column := VBoxContainer.new()
+	column.add_theme_constant_override("separation", 12)
+	_crash.add_child(column)
+	column.set_anchors_and_offsets_preset(PRESET_FULL_RECT, PRESET_MODE_MINSIZE, 40)
+	column.add_child(UiKit.label("Crash report", 40, UiKit.GOLD, UiKit.BOLD))
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = SIZE_EXPAND_FILL
+	column.add_child(scroll)
+	_crash_text = UiKit.label("", 22)
+	_crash_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_crash_text.size_flags_horizontal = SIZE_EXPAND_FILL
+	scroll.add_child(_crash_text)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 14)
+	column.add_child(row)
+	var copy := UiKit.button("Copy report", true)
+	copy.pressed.connect(func() -> void:
+		DisplayServer.clipboard_set(_crash_text.text)
+		copy.text = "Copied")
+	row.add_child(copy)
+	var close := UiKit.button("Close")
+	close.pressed.connect(func() -> void:
+		CrashReport.dismiss()
+		_crash.hide()
+		_crash_button.hide()
+		_title.show()
+		_race_button.grab_focus())
+	row.add_child(close)
+
+
+func _show_crash() -> void:
+	_title.hide()
+	_crash_text.text = "Reading Android's records."
+	_crash.show()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_crash_text.text = CrashReport.read()
 
 
 ## One row for each dog: its two best gains, and the bond.

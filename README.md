@@ -108,6 +108,10 @@ The first test script generates 120 trails and validates each one. It then drive
 
 Snow and rain move on the GPU. See `src/fx/snowfall.gd`.
 
+### Crashes on a phone
+
+`src/core/crash_report.gd` reads Android's own record of why the game closed. After a crash, the title screen shows "Why did it crash?". The report stays on the phone unless the player copies it. Android keeps the record through an update, but not through an uninstall.
+
 ## Build
 
 `export_presets.cfg` has presets for Linux / Steam Deck, Windows, Web, and Android. `tools/playtest/package.sh` turns the Web build into a small folder for hosting.

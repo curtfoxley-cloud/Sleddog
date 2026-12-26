@@ -7,7 +7,7 @@ config_version=5
 
 config/name="Northwind"
 config/description="Sled dog racing through procedurally generated winter wilderness."
-config/version="0.3.2"
+config/version="0.3.3"
 run/main_scene="res://src/race/race.tscn"
 config/features=PackedStringArray("4.7", "GL Compatibility")
 config/icon="res://icon.svg"

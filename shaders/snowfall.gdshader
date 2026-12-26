@@ -13,6 +13,9 @@ uniform vec3 rush;
 uniform float shutter = 0.02;
 uniform float size = 0.03;
 uniform float wobble = 0.25;
+// Flakes fade out between these distances from the camera. A big sheet that comes
+// close would cover the whole picture.
+uniform vec2 near_fade = vec2(0.8, 2.5);
 uniform float clock;
 uniform vec4 tint : source_color = vec4(1.0);
 // The headlamp lights the snow in front of it.
@@ -34,17 +37,22 @@ void vertex() {
 	vec3 streak = (VIEW_MATRIX * vec4(rush, 0.0)).xyz * shutter;
 	float wide = size * (0.5 + UV2.x);
 	// Turn the quad to face the camera along the streak.
-	vec3 along = streak + vec3(0.0, 0.0001, 0.0);
-	vec3 toward = normalize(head);
-	along -= toward * dot(along, toward);
+	vec3 toward = head / max(length(head), 0.001);
+	vec3 along = streak - toward * dot(streak, toward);
 	float reach = length(along);
-	vec3 up = along / reach;
+	// A flake that flies straight at the camera has no streak, so it needs another
+	// way to stand. Never divide by its length.
+	vec3 up = reach > 0.0005 ? along / reach : normalize(cross(toward, vec3(1.0, 0.0, 0.001)));
 	vec3 across = cross(up, toward);
 	VERTEX = head + up * (UV.y - 0.5) * (reach + wide) + across * (UV.x - 0.5) * wide;
 	NORMAL = -toward;
-	fade *= smoothstep(0.8, 2.5, -head.z);
+	fade *= smoothstep(near_fade.x, near_fade.y, -head.z);
 	// A long streak spreads the same light over more of the picture.
 	fade *= sqrt(wide / (wide * 0.4 + reach * 0.6 + 0.0001));
+	if (fade < 0.01) {
+		// Nobody can see this one. Shrink it to a point, so that it draws no pixels.
+		VERTEX = vec3(0.0, 0.0, 1.0);
+	}
 	vec3 out_of_lamp = at - lamp_at;
 	float far = length(out_of_lamp);
 	float beam = smoothstep(0.76, 0.92, dot(out_of_lamp / max(far, 0.01), lamp_way)) * lamp / (1.0 + far * 0.09);
