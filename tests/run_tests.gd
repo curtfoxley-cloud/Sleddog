@@ -22,6 +22,7 @@ func _initialize() -> void:
 	_test_controls()
 	_test_stamina()
 	_test_crash()
+	_test_never_stuck()
 	_test_jump()
 	_test_spill()
 	_test_races(races)
@@ -129,6 +130,39 @@ func _test_crash() -> void:
 	_check(hit, "hitting a rock counts as a hit")
 	_run(sim, 6.0)
 	_check(sim.s > rock["s"], "the team gets going again after a crash")
+
+
+## Runs into logs, rocks, and trunks in every way a player might, and checks that
+## the sled always gets past within a few seconds.
+func _test_never_stuck() -> void:
+	var tried := 0
+	var stuck := 0
+	var longest := 0.0
+	for trail_seed in [1, 77, 2026]:
+		var sim := _ready_sim(trail_seed)
+		for item in sim.course.obstacles:
+			if item["kind"] == Course.Obstacle.DRIFT:
+				continue
+			var side := signf(sim.course.locate(item["b"], item["s"]).y)
+			for into: float in [0.0, 0.8, 2.0, 3.5]:
+				for steer: float in [0.0, side, -side]:
+					for hike: float in [0.0, 1.0]:
+						sim.stamina = 1.0
+						sim.place_at(item["s"] - 6.0, item["lateral"] + side * into)
+						sim.velocity = Course.forward(sim.yaw) * 9.0
+						sim.hike = hike
+						var clock := 0.0
+						while sim.s < item["s"] + 4.0 and clock < 12.0:
+							# Players hold a turn for a while, then let go.
+							sim.steer = steer if clock < 3.0 else 0.0
+							sim.step(DT)
+							clock += DT
+						sim.events.clear()
+						tried += 1
+						stuck += 1 if clock >= 12.0 else 0
+						longest = maxf(longest, clock)
+	print("obstacle hits: %d, longest %.1f s to get past" % [tried, longest])
+	_check(stuck == 0, "the sled never stays stuck (%d of %d did)" % [stuck, tried])
 
 
 func _test_jump() -> void:

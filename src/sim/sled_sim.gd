@@ -12,7 +12,10 @@ enum Event { HIT, DRIFT, SPILL, RECOVER, LAND, TIRED, LOOK, CALL }
 const SLED_RADIUS := 0.42
 const NOSE := 0.95
 const HIT_COOLDOWN := 0.7
-const STUCK_TIME := 2.5
+## The team gets this long to make headway before it is led around whatever is
+## in the way.
+const STUCK_TIME := 1.4
+const HEADWAY := 1.0
 
 var tuning: SledTuning
 var course: Course
@@ -62,6 +65,7 @@ var events: Array[Array] = []
 var _smooth_steer := 0.0
 var _hit_cooldown := 0.0
 var _stuck := 0.0
+var _reached := 0.0
 var _boost_locked := false
 var _was_tired := false
 var _air_time := 0.0
@@ -94,6 +98,7 @@ func place_at(along: float, offset: float) -> void:
 	spilled = 0.0
 	line_curvature = 0.0
 	_stuck = 0.0
+	_reached = along
 
 
 func step(dt: float) -> void:
@@ -318,10 +323,45 @@ func _step_spill(dt: float) -> void:
 		events.append([Event.RECOVER, 1.0])
 
 
-## Puts the sled back on the trail if it stops against something or strays far.
+## Leads the team around whatever holds it, or back from deep in the woods.
+##
+## This watches progress along the trail, not speed. A sled that bounces against
+## a log keeps some speed while it goes nowhere.
 func _step_rescue(dt: float) -> void:
-	var stopped := speed() < 0.7 and brake < 0.1 and spilled <= 0.0
-	_stuck = _stuck + dt if stopped else 0.0
+	if s > _reached + HEADWAY:
+		_reached = s
+		_stuck = 0.0
+	elif brake < 0.3 and spilled <= 0.0:
+		_stuck += dt
 	if _stuck > STUCK_TIME or absf(lateral) > course.half_width_at(s) + 16.0:
-		place_at(s, 0.0)
+		var spot := _clear_spot()
+		place_at(spot.x, spot.y)
+		velocity = Course.forward(yaw) * 2.0
 		events.append([Event.RECOVER, 0.0])
+
+
+## The nearest place at or past the sled with open trail in front of it, as
+## Vector2(distance along the trail, lateral offset).
+func _clear_spot() -> Vector2:
+	for ahead in range(0, 13):
+		var along := minf(s + ahead, course.length() - 10.0)
+		var room := course.half_width_at(along) - 0.6
+		for i in 9:
+			# Try the middle first, then work outward on both sides.
+			var offset := room * ceilf(i * 0.5) / 4.0 * (1.0 if i % 2 == 0 else -1.0)
+			if _is_clear(along, offset):
+				return Vector2(along, offset)
+	return Vector2(minf(s + 13.0, course.length() - 10.0), 0.0)
+
+
+func _is_clear(along: float, offset: float) -> bool:
+	var from := course.offset_point(along - 0.8, offset)
+	var to := course.offset_point(minf(along + 6.0, course.length()), offset)
+	for near: float in [0.0, 6.0]:
+		for item in ground.colliders_near(along + near):
+			if item["kind"] == Course.Obstacle.DRIFT:
+				continue
+			var pair := Geometry2D.get_closest_points_between_segments(from, to, item["a"], item["b"])
+			if pair[0].distance_to(pair[1]) < item["radius"] + SLED_RADIUS + 0.25:
+				return false
+	return true
