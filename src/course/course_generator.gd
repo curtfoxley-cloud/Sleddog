@@ -46,6 +46,7 @@ func generate(trail_seed: int) -> Course:
 		var course := _sample(chain)
 		course.trail_seed = trail_seed
 		_place_obstacles(course)
+		_add_nature(course)
 		course.par_time = _estimate_par(course)
 		if validate(course).is_empty():
 			return course
@@ -320,6 +321,23 @@ static func _open_gap(course: Course, obstacle: Dictionary) -> float:
 	if obstacle["kind"] == Course.Obstacle.LOG:
 		return half + signf(course.locate(obstacle["b"], obstacle["s"]).y) * lateral - radius
 	return half + absf(lateral) - radius
+
+
+# --- Nature -----------------------------------------------------------------
+
+## Sets the temperature and the wildlife. It has its own random numbers, so a
+## seed keeps the trail that it has always had.
+func _add_nature(course: Course) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash([course.trail_seed, "nature"])
+	course.temperature = roundf(rng.randf_range(-36.0, -6.0))
+	var s := course.start_s + rng.randf_range(150.0, 380.0)
+	while s < course.finish_s - 120.0:
+		var side := 1.0 if rng.randf() < 0.5 else -1.0
+		var kind := &"hare" if rng.randf() < 0.65 else &"fox"
+		var at := course.offset_point(s, side * (course.half_width_at(s) + rng.randf_range(1.3, 2.0)))
+		course.sightings.append({"kind": kind, "s": s, "side": side, "at": at})
+		s += rng.randf_range(330.0, 620.0)
 
 
 # --- Par --------------------------------------------------------------------

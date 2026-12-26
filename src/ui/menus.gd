@@ -7,9 +7,10 @@ signal new_trail_pressed
 signal restart_pressed
 signal resume_pressed
 signal pause_pressed
+signal kennel_pressed
 
-const KEYBOARD_HELP := "Steer A D    Hike W    Boost Space    Brake S"
-const GAMEPAD_HELP := "Steer left stick    Hike RT    Boost RB    Brake LT"
+const KEYBOARD_HELP := "Steer A D    Hike W    Boost Space    Brake S    On by E"
+const GAMEPAD_HELP := "Steer left stick    Hike RT    Boost RB    Brake LT    On by X"
 const TOUCH_HELP := "Left thumb steers. Right thumb runs the team."
 
 var _title: Control
@@ -25,6 +26,8 @@ var _finish_head: Label
 var _finish_time: Label
 var _finish_note: Label
 var _again_button: Button
+var _gains: Control
+var _gain_rows: VBoxContainer
 var _pause_button: Button
 
 
@@ -65,11 +68,16 @@ func show_loading(progress: float) -> void:
 	_loading_bar.value = progress
 
 
-func show_title(course: Course, best: float) -> void:
+func show_title(course: Course, par: float, best: float, team: Array[DogProfile]) -> void:
 	hide_all()
-	_title_info.text = "Trail %d,  %.1f km\nPar %s" % [course.trail_seed, course.race_length() / 1000.0, UiKit.clock(course.par_time)]
+	_title_info.text = "Trail %d,  %.1f km,  %d °C\nPar %s" % [course.trail_seed, course.race_length() / 1000.0, int(course.temperature), UiKit.clock(par)]
 	if best > 0.0:
 		_title_info.text += ",  best %s" % UiKit.clock(best)
+	var leaders := "%s and %s lead" % [team[0].dog_name, team[1].dog_name]
+	var worn := team.filter(func(dog: DogProfile) -> bool: return dog.energy <= 0.5).size()
+	_title_info.text += "\n%d dogs. %s." % [team.size(), leaders]
+	if worn:
+		_title_info.text += " %d need%s rest." % [worn, "s" if worn == 1 else ""]
 	_title.show()
 	_race_button.grab_focus()
 
@@ -85,7 +93,7 @@ func show_pause() -> void:
 	_resume_button.grab_focus()
 
 
-func show_finish(time: float, par: float, previous_best: float) -> void:
+func show_finish(time: float, par: float, previous_best: float, learned: Array[Dictionary]) -> void:
 	hide_all()
 	var beat_par := time <= par
 	var is_best := previous_best <= 0.0 or time < previous_best
@@ -95,6 +103,7 @@ func show_finish(time: float, par: float, previous_best: float) -> void:
 	_finish_note.text = "%.2f s %s par" % [gap, "under" if beat_par else "over"]
 	if previous_best > 0.0:
 		_finish_note.text += "\n%.2f s %s your old best" % [absf(time - previous_best), "under" if is_best else "over"]
+	_show_gains(learned)
 	_finish.show()
 	# The player may still be pressing Hike or Boost. Wait before a button can
 	# take that press.
@@ -137,6 +146,10 @@ func _build_title() -> void:
 	var fresh := UiKit.button("New trail")
 	fresh.pressed.connect(func() -> void: new_trail_pressed.emit())
 	row.add_child(fresh)
+	var kennel := UiKit.button("Kennel")
+	kennel.custom_minimum_size.x = 200
+	kennel.pressed.connect(func() -> void: kennel_pressed.emit())
+	row.add_child(kennel)
 	_title_help = UiKit.label("", 28)
 	column.add_child(_title_help)
 
@@ -199,6 +212,50 @@ func _build_finish() -> void:
 	_finish_note = UiKit.label("", 30)
 	column.add_child(_finish_note)
 	_again_button = _add_run_buttons(column, true)
+	var kennel := UiKit.button("Kennel")
+	kennel.pressed.connect(func() -> void: kennel_pressed.emit())
+	column.add_child(kennel)
+	_gains = UiKit.panel(Color(UiKit.INK, 0.88), 24)
+	_finish.add_child(_gains)
+	_gains.set_anchors_and_offsets_preset(PRESET_CENTER_RIGHT, PRESET_MODE_MINSIZE, 60)
+	_gains.grow_vertical = GROW_DIRECTION_BOTH
+	_gains.grow_horizontal = GROW_DIRECTION_BEGIN
+	var list := VBoxContainer.new()
+	list.add_theme_constant_override("separation", 6)
+	_gains.add_child(list)
+	list.add_child(UiKit.label("What the dogs learned", 32, UiKit.GOLD, UiKit.BOLD))
+	_gain_rows = VBoxContainer.new()
+	_gain_rows.add_theme_constant_override("separation", 6)
+	list.add_child(_gain_rows)
+
+
+## One row for each dog: its two best gains, and the bond.
+func _show_gains(learned: Array[Dictionary]) -> void:
+	_gains.visible = not learned.is_empty()
+	for child in _gain_rows.get_children():
+		_gain_rows.remove_child(child)
+		child.queue_free()
+	for entry in learned:
+		var dog: DogProfile = entry["dog"]
+		var gains: Dictionary = entry["gains"]
+		var keys := gains.keys()
+		keys.sort_custom(func(a: StringName, b: StringName) -> bool: return gains[a] > gains[b])
+		var parts := []
+		for key: StringName in keys.slice(0, 2):
+			if gains[key] >= 0.05:
+				parts.append("%s +%.1f" % [DogProfile.STAT_NAMES[key].to_lower(), gains[key]])
+		parts.append("bond +%.1f" % entry["bond"])
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 12)
+		row.add_child(DogBadge.new(dog.look, 42))
+		var title := UiKit.label(dog.dog_name, 26, UiKit.SNOW, UiKit.BOLD)
+		title.custom_minimum_size.x = 100
+		row.add_child(title)
+		row.add_child(UiKit.label(",  ".join(parts), 24))
+		_gain_rows.add_child(row)
+	# Shrinks the panel after a smaller team.
+	_gains.reset_size()
+	_gains.set_anchors_and_offsets_preset(PRESET_CENTER_RIGHT, PRESET_MODE_MINSIZE, 60)
 
 
 func _add_run_buttons(column: VBoxContainer, main := false) -> Button:

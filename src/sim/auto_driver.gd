@@ -4,6 +4,8 @@ extends RefCounted
 ## finished.
 
 var pace := 1.0
+## Boosts on open trail and rests the dogs only when it must, like a keen player.
+var push := false
 var _aim := 0.0
 
 
@@ -28,6 +30,11 @@ func drive(sim: SledSim, dt: float) -> void:
 	sim.brake = clampf((v - safe) * 0.6, 0.0, 1.0)
 	sim.hike = 1.0 if v < safe and sim.stamina > 0.3 and sim.slope > -0.07 else 0.0
 	sim.boost = false
+	if push:
+		var bend := 0.0
+		for ahead in range(0, 40, 5):
+			bend = maxf(bend, absf(course.curvature_at(sim.s + ahead)))
+		sim.boost = bend < 0.012 and sim.brake == 0.0 and sim.stamina > (0.25 if sim.boosting else 0.45)
 
 
 ## Moves to the open side of the next obstacle.

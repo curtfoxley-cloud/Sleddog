@@ -11,6 +11,8 @@ var _panting: AudioStreamPlayer
 var _paws: Array[AudioStreamPlayer] = []
 var _thud: AudioStreamPlayer
 var _tone: AudioStreamPlayer
+var _whistle: AudioStreamPlayer
+var _voices := {}
 var _step := 0.0
 var _next_paw := 0
 var _rng := RandomNumberGenerator.new()
@@ -25,6 +27,8 @@ func _ready() -> void:
 		_paws.append(_player(_hit(0.07, 0.22, 55.0), -20.0))
 	_thud = _player(_hit(0.4, 0.1, 13.0), -4.0)
 	_tone = _player(_chime(), -12.0)
+	_whistle = _player(_call(), -14.0)
+	_voices = {&"howl": _player(_howl(), -15.0), &"bark": _player(_bark(), -13.0)}
 	for loop: AudioStreamPlayer in [_runners, _wind, _panting]:
 		loop.play()
 
@@ -53,6 +57,18 @@ func thud(strength: float) -> void:
 	_thud.pitch_scale = lerpf(1.5, 0.8, strength)
 	_thud.volume_db = lerpf(-16.0, -2.0, strength)
 	_thud.play()
+
+
+## The musher's call: two rising notes.
+func whistle() -> void:
+	_whistle.play()
+
+
+## A dog's voice, howl or bark. Big dogs sound lower.
+func voice(kind: StringName, size: float) -> void:
+	var player: AudioStreamPlayer = _voices[kind]
+	player.pitch_scale = clampf(1.0 + (1.0 - size) * 2.2, 0.6, 1.5) * _rng.randf_range(0.97, 1.03)
+	player.play()
 
 
 func chime(pitch := 1.0) -> void:
@@ -123,6 +139,47 @@ func _chime() -> AudioStreamWAV:
 		var t := float(i) / RATE
 		raw.append((sin(TAU * 523.25 * t) + 0.35 * sin(TAU * 1569.7 * t) * exp(-t * 20.0)) * exp(-t * 8.0) * minf(t * 400.0, 1.0))
 	return _wave(raw, 0.6, false)
+
+
+func _call() -> AudioStreamWAV:
+	var raw := PackedFloat32Array()
+	var phase := 0.0
+	for i in int(0.42 * RATE):
+		var t := float(i) / RATE
+		var second := t > 0.17
+		var into := t - 0.17 if second else t
+		phase += TAU * ((1500.0 + into * 1600.0) if second else 1350.0) / RATE
+		var shape := smoothstep(0.0, 0.02, into) * (1.0 - smoothstep(0.17, 0.25, into) if second else 1.0 - smoothstep(0.1, 0.15, into))
+		raw.append((sin(phase) + _rng.randf_range(-0.12, 0.12)) * shape)
+	return _wave(raw, 0.6, false)
+
+
+func _howl() -> AudioStreamWAV:
+	var raw := PackedFloat32Array()
+	var phase := 0.0
+	const LONG := 1.7
+	for i in int(LONG * RATE):
+		var t := float(i) / RATE / LONG
+		# The note climbs, holds with a slow waver, and falls away.
+		var note := lerpf(300.0, 520.0, smoothstep(0.0, 0.22, t)) - 150.0 * smoothstep(0.68, 1.0, t)
+		note *= 1.0 + 0.012 * sin(t * 48.0)
+		phase += TAU * note / RATE
+		var tone := sin(phase) + 0.45 * sin(phase * 2.0) + 0.22 * sin(phase * 3.0) + 0.08 * sin(phase * 4.0)
+		raw.append(tone * smoothstep(0.0, 0.12, t) * (1.0 - smoothstep(0.7, 1.0, t)))
+	return _wave(raw, 0.5, false)
+
+
+func _bark() -> AudioStreamWAV:
+	var raw := PackedFloat32Array()
+	var phase := 0.0
+	var smooth := 0.0
+	for i in int(0.2 * RATE):
+		var t := float(i) / RATE
+		phase += TAU * (260.0 + 420.0 * exp(-t * 22.0) * smoothstep(0.0, 0.02, t)) / RATE
+		smooth += (_rng.randf_range(-1.0, 1.0) - smooth) * 0.4
+		var tone := signf(sin(phase)) * 0.35 + sin(phase * 2.0) * 0.4 + smooth * 0.9
+		raw.append(tone * smoothstep(0.0, 0.012, t) * exp(-t * 17.0))
+	return _wave(raw, 0.9, false)
 
 
 func _wave(samples: PackedFloat32Array, gain: float, looped: bool) -> AudioStreamWAV:

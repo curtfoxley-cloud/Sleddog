@@ -16,6 +16,8 @@ extends Resource
 ## How fast speed above the team's pace bleeds off, per second.
 @export var overspeed_drag := 0.13
 @export var powder_drag := 4.5
+## Pace lost for each unit of uphill grade.
+@export var climb_slow := 2.2
 @export var gravity := 9.8
 
 @export_group("Steering")

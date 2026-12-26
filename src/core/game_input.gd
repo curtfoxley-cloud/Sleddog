@@ -16,6 +16,7 @@ const KEYS := {
 	&"restart": [KEY_R],
 	&"pause": [KEY_ESCAPE, KEY_P],
 	&"camera": [KEY_C],
+	&"on_by": [KEY_E, KEY_Q],
 }
 const BUTTONS := {
 	&"steer_left": [JOY_BUTTON_DPAD_LEFT],
@@ -27,6 +28,8 @@ const BUTTONS := {
 	&"restart": [JOY_BUTTON_Y],
 	&"pause": [JOY_BUTTON_START],
 	&"camera": [JOY_BUTTON_BACK],
+	# X also asks for a new trail, but only when no race is running.
+	&"on_by": [JOY_BUTTON_X],
 }
 const AXES := {
 	&"steer_left": [JOY_AXIS_LEFT_X, -1.0],
@@ -44,6 +47,7 @@ var touch_steer := 0.0
 var touch_hike := false
 var touch_brake := false
 var touch_boost := false
+var touch_on_by := false
 
 var steer: float:
 	get: return clampf(Input.get_axis(&"steer_left", &"steer_right") + touch_steer, -1.0, 1.0)
@@ -53,6 +57,13 @@ var brake: float:
 	get: return 1.0 if touch_brake else Input.get_action_strength(&"brake")
 var boost: bool:
 	get: return touch_boost or Input.is_action_pressed(&"boost")
+
+
+## True once for each press. Read it from _physics_process.
+func take_on_by() -> bool:
+	var out := touch_on_by or Input.is_action_just_pressed(&"on_by")
+	touch_on_by = false
+	return out
 
 
 func _enter_tree() -> void:
@@ -98,3 +109,4 @@ func clear_touch() -> void:
 	touch_hike = false
 	touch_brake = false
 	touch_boost = false
+	touch_on_by = false

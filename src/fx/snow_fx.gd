@@ -105,7 +105,8 @@ func follow(sim: SledSim, at: Vector2, yaw: float, team: DogTeam, view: Vector3)
 		spray.initial_velocity_max = 0.6 + speed * 0.12 + throw * 1.6
 		spray.scale_amount_max = 0.7 + throw * 0.8
 		spray.emitting = touching and (throw > 0.3 and not (sim.on_ice and sim.brake < 0.1))
-	var middle := team.dogs[0].position.lerp(team.dogs[3].position, 0.5)
+	var middle := team.dogs[0].position.lerp(team.dogs[-1].position, 0.5)
+	_paws.emission_box_extents.z = maxf((team.reach() - DogTeam.WHEEL) * 0.5 + 0.5, 1.5)
 	_paws.position = middle + Vector3(0, 0.06, 0)
 	_paws.rotation.y = yaw
 	_paws.direction = Vector3(0, 0.8, 0.5)

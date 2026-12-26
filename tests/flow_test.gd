@@ -1,11 +1,12 @@
 extends SceneTree
 ## Walks the real race scene through title, countdown, pause, restart, finish,
-## and a new trail. Run: godot --headless --fixed-fps 60 --path . --script res://tests/flow_test.gd
+## a new trail, and the kennel. Run: godot --headless --fixed-fps 60 --path . --script res://tests/flow_test.gd
 
 const TITLE := 1
 const COUNTDOWN := 2
 const RACING := 3
 const FINISHED := 4
+const KENNEL := 5
 
 var _failures := 0
 
@@ -27,8 +28,56 @@ func _until(race: Node, phase: int, frames: int) -> bool:
 	return false
 
 
+func _button(parent: Node, text: String) -> Button:
+	for each: Button in parent.find_children("*", "Button", true, false):
+		if each.text == text and each.is_visible_in_tree():
+			return each
+	return null
+
+
+func _visit_kennel(race: Node) -> void:
+	var store := root.get_node("KennelStore")
+	store.set("kennel", Kennel.create(8))
+	race.call("open_kennel")
+	for i in 30:
+		await process_frame
+	var kennel: Kennel = store.get("kennel")
+	_check(race.get("phase") == KENNEL and _button(race, "Pet") != null, "the kennel opens on a dog")
+	var bond := kennel.dogs[0].bond
+	_button(race, "Pet").pressed.emit()
+	_check(kennel.dogs[0].bond > bond and _button(race, "Pet").disabled, "petting works once")
+	_button(race, "Training: All-round").pressed.emit()
+	_check(kennel.dogs[0].path == &"sprint", "the training focus changes")
+	_button(race, "Team").pressed.emit()
+	_button(race, "10").pressed.emit()
+	_check(kennel.lineup.size() == 10, "the team grows to ten")
+	_button(race, "Pick the best team").pressed.emit()
+	_button(race, "Train a day").pressed.emit()
+	_check(kennel.day == 2, "training takes a day")
+	for i in 600:
+		await process_frame
+	_button(race, "To the trail").pressed.emit()
+	_check(race.get("phase") == TITLE and race.get("sim").team.runners.size() == 10, "ten dogs are hitched")
+	race.call("start_countdown")
+	await _until(race, RACING, 300)
+	for i in 300:
+		await process_frame
+	var sim: SledSim = race.get("sim")
+	_check(sim.speed() > 3.0, "ten dogs pull the sled")
+	# Finish as a player would, so that the dogs learn.
+	sim.place_at(sim.course.finish_s - 4.0, 0.0)
+	race.set("driver", null)
+	_check(await _until(race, FINISHED, 600), "the big team finishes")
+	_check(kennel.day == 3 and kennel.team()[0].runs == 1, "the race goes into each dog's history")
+	_check(race.find_children("*", "DogBadge", true, false).size() >= 10, "the finish shows what each dog learned")
+	race.call("restart")
+	_check(race.get("sim").stamina < 1.0, "tired dogs start with less stamina")
+
+
 func _walk() -> void:
 	var race: Node = load("res://src/race/race.tscn").instantiate()
+	for store in ["KennelStore", "Records"]:
+		root.get_node(store).set("saving", false)
 	race.set("driver", AutoDriver.new())
 	root.add_child(race)
 	_check(await _until(race, TITLE, 600), "the trail loads and the title shows")
@@ -60,5 +109,6 @@ func _walk() -> void:
 	await process_frame
 	_check(await _until(race, TITLE, 600), "a new trail loads")
 	_check(race.get("course").trail_seed != first, "the new trail has a new seed")
+	await _visit_kennel(race)
 	print("FAILED: %d" % _failures if _failures else "ALL PASSED")
 	quit(1 if _failures else 0)

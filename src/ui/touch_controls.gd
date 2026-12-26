@@ -10,6 +10,12 @@ var _steer_origin := Vector2.ZERO
 var _steer_now := Vector2.ZERO
 ## Finger index to pad name.
 var _held := {}
+## Shows the On By pad while a dog looks away.
+var calling := false:
+	set(value):
+		if calling != value:
+			calling = value
+			queue_redraw()
 
 
 func _init() -> void:
@@ -19,11 +25,14 @@ func _init() -> void:
 
 func _pads() -> Dictionary:
 	var corner := size - Vector2(40, 34)
-	return {
+	var pads := {
 		&"hike": [corner - Vector2(95, 105), 88.0, "HIKE", UiKit.ORANGE],
 		&"boost": [corner - Vector2(82, 292), 64.0, "BOOST", UiKit.GOLD],
 		&"brake": [corner - Vector2(278, 78), 68.0, "BRAKE", UiKit.ICE],
 	}
+	if calling:
+		pads[&"on_by"] = [corner - Vector2(262, 262), 70.0, "ON BY", UiKit.SNOW]
+	return pads
 
 
 func reset() -> void:
@@ -41,6 +50,8 @@ func _input(event: InputEvent) -> void:
 			var pad := _pad_at(at)
 			if pad != &"":
 				_held[event.index] = pad
+				if pad == &"on_by":
+					GameInput.touch_on_by = true
 			elif at.x < size.x * 0.5 and _steer_finger < 0:
 				_steer_finger = event.index
 				_steer_origin = at

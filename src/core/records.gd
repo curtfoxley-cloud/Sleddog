@@ -4,6 +4,8 @@ extends Node
 const PATH := "user://records.json"
 
 var last_seed := 0
+## Tests turn this off.
+var saving := true
 var _best := {}
 
 
@@ -38,6 +40,8 @@ func remember_seed(trail_seed: int) -> void:
 
 
 func _save() -> void:
+	if not saving:
+		return
 	var file := FileAccess.open(PATH, FileAccess.WRITE)
 	if file == null:
 		push_warning("Could not save records: %s" % error_string(FileAccess.get_open_error()))

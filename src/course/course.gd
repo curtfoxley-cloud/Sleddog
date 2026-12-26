@@ -22,6 +22,11 @@ var segments: Array[Dictionary] = []
 ## Each obstacle: {kind, s, lateral, a, b, radius}. `a` and `b` are the ends of a
 ## capsule in plan coordinates. They are equal for round obstacles.
 var obstacles: Array[Dictionary] = []
+## Wildlife beside the trail, in trail order. Each: {kind, s, side, at}. `side` is
+## 1 on the right.
+var sightings: Array[Dictionary] = []
+## Air temperature in degrees Celsius.
+var temperature := -15.0
 ## Racing starts and stops at these distances. The trail runs on past both.
 var start_s := 0.0
 var finish_s := 0.0

@@ -15,7 +15,7 @@ func _initialize() -> void:
 			sim.held = false
 			var driver := AutoDriver.new()
 			var clock := 0.0
-			var tally := [0, 0, 0, 0, 0, 0]
+			var tally := [0, 0, 0, 0, 0, 0, 0, 0]
 			var powder := 0.0
 			var worst_slide := 0.0
 			var air := 0.0
@@ -23,10 +23,7 @@ func _initialize() -> void:
 				driver.drive(sim, DT)
 				match style:
 					"careful+boost":
-						var bend := 0.0
-						for ahead in range(0, 40, 5):
-							bend = maxf(bend, absf(course.curvature_at(sim.s + ahead)))
-						sim.boost = bend < 0.012 and sim.stamina > 0.25 and sim.brake == 0.0 and (sim.boosting or sim.stamina > 0.7)
+						driver.push = true
 					"hike only":
 						sim.brake = 0.0
 						sim.hike = 1.0
