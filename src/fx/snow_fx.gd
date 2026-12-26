@@ -6,6 +6,11 @@ const TRACKS := 420
 const TRACK_STEP := 0.55
 
 var _fall: CPUParticles3D
+## Snow that the wind drags along the ground.
+var _drift: CPUParticles3D
+var _wind := Vector2.ZERO
+var _lite := false
+var _ink: StandardMaterial3D
 var _spray: Array[CPUParticles3D] = []
 var _paws: CPUParticles3D
 var _burst: CPUParticles3D
@@ -16,17 +21,8 @@ var _last_track := Vector2.INF
 
 
 func _ready() -> void:
-	var lite := OS.has_feature("mobile") or OS.has_feature("web")
-	_fall = _emitter(220 if lite else 420, 5.0, 0.03, 0.9)
-	_fall.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
-	_fall.emission_box_extents = Vector3(17, 6, 17)
-	_fall.direction = Vector3(1, -1, 0.3)
-	_fall.spread = 25.0
-	_fall.initial_velocity_min = 0.8
-	_fall.initial_velocity_max = 1.8
-	_fall.gravity = Vector3.ZERO
-	_fall.preprocess = 4.0
-	_fall.emitting = true
+	_lite = OS.has_feature("mobile") or OS.has_feature("web")
+	var lite := _lite
 	for i in 2:
 		var spray := _emitter(60 if lite else 130, 0.7, 0.13, 0.34)
 		spray.spread = 38.0
@@ -58,11 +54,10 @@ func _ready() -> void:
 
 	var groove := PlaneMesh.new()
 	groove.size = Vector2(0.075, 1.0)
-	var ink := StandardMaterial3D.new()
-	ink.albedo_color = Color(0.42, 0.55, 0.76, 0.5)
-	ink.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	ink.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	groove.material = ink
+	_ink = StandardMaterial3D.new()
+	_ink.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_ink.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	groove.material = _ink
 	_tracks = MultiMesh.new()
 	_tracks.transform_format = MultiMesh.TRANSFORM_3D
 	_tracks.mesh = groove
@@ -73,6 +68,64 @@ func _ready() -> void:
 	instance.custom_aabb = AABB(Vector3(-1e5, -1e4, -1e5), Vector3(2e5, 2e4, 2e5))
 	add_child(instance)
 	clear_tracks()
+	set_weather(Conditions.new(), Color.WHITE)
+
+
+## Rebuilds the falling snow or rain. `paint` tints everything that takes no light.
+func set_weather(conditions: Conditions, paint: Color) -> void:
+	_ink.albedo_color = Color(Color(0.42, 0.55, 0.76) * paint, 0.5)
+	for emitter: CPUParticles3D in _spray + [_paws, _burst, _breath] as Array[CPUParticles3D]:
+		var material: StandardMaterial3D = emitter.mesh.surface_get_material(0)
+		material.albedo_color = Color(Color(0.97, 0.98, 1.0) * paint, material.albedo_color.a)
+	for old: CPUParticles3D in [_fall, _drift]:
+		if old:
+			old.queue_free()
+	_fall = null
+	_drift = null
+	_wind = conditions.wind
+	var kind := conditions.kind()
+	var speed := _wind.length()
+	var blow := Vector3(_wind.x, 0, _wind.y)
+	var rain: bool = kind.has("rain")
+	# A few ice crystals hang in the air on any clear day.
+	var amount := lerpf(0.35, 2.4, kind["flakes"]) if not rain else 1.5
+	var life := 0.9 if rain else lerpf(5.0, 1.0, smoothstep(3.0, 12.0, speed))
+	_fall = _emitter(int((220 if _lite else 420) * amount), life, 0.03, 0.9)
+	_fall.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	# A storm packs its snow into the space that the camera sees.
+	var thick: bool = rain or kind["flakes"] > 0.8
+	_fall.emission_box_extents = Vector3(11, 5, 11) if thick else Vector3(17, 6, 17)
+	_fall.gravity = Vector3.ZERO
+	_fall.preprocess = life
+	var push := blow * 0.8 + (Vector3.DOWN * 11.0 if rain else Vector3(0.7, -0.9 - speed * 0.12, 0.2))
+	_fall.direction = push.normalized()
+	_fall.spread = 3.0 if rain else lerpf(28.0, 10.0, smoothstep(3.0, 12.0, speed))
+	_fall.initial_velocity_min = push.length() * 0.8
+	_fall.initial_velocity_max = push.length() * 1.25
+	var quad: QuadMesh = _fall.mesh
+	var flake: StandardMaterial3D = quad.material
+	flake.albedo_color = Color(paint, 0.4 if rain else 0.9)
+	if rain:
+		quad.size = Vector2(0.018, 0.5)
+		flake.albedo_texture = null
+		flake.billboard_mode = BaseMaterial3D.BILLBOARD_FIXED_Y
+	elif kind["flakes"] > 0.8:
+		quad.size = Vector2.ONE * 0.13
+	elif kind["flakes"] > 0.2:
+		quad.size = Vector2.ONE * 0.08
+	_fall.emitting = true
+	if speed > 7.0:
+		_drift = _emitter(90 if _lite else 220, 1.5, 1.5, 0.3)
+		_drift.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+		_drift.emission_box_extents = Vector3(17, 0.12, 17)
+		_drift.gravity = Vector3.ZERO
+		_drift.direction = blow.normalized()
+		_drift.spread = 5.0
+		_drift.initial_velocity_min = speed * 0.8
+		_drift.initial_velocity_max = speed * 1.3
+		_drift.mesh.size = Vector2(1.7, 0.5)
+		_drift.mesh.material.albedo_color = Color(paint, 0.3)
+		_drift.emitting = true
 
 
 func clear_tracks() -> void:
@@ -88,12 +141,19 @@ func burst(at: Vector3, strength: float) -> void:
 
 
 func follow(sim: SledSim, at: Vector2, yaw: float, team: DogTeam, view: Vector3) -> void:
-	_fall.position = view + Vector3(0, 3.0, 0) + Vector3(sim.velocity.x, 0, sim.velocity.y) * 0.9
+	# Emit upwind and ahead, so that the flakes fill the view as they arrive.
+	var lead := Vector3(sim.velocity.x, 0, sim.velocity.y) * minf(_fall.lifetime * 0.5, 0.9) - Vector3(_wind.x, 0, _wind.y) * _fall.lifetime * 0.35
+	var front := Course.forward(yaw) * 6.0
+	_fall.position = view + Vector3(front.x, 2.0, front.y) + lead
+	if _drift:
+		var ahead := at + sim.velocity * 0.8 - _wind * 0.6 + Course.forward(yaw) * 7.0
+		_drift.position = sim.ground.to_world(ahead, 0.25)
+		_drift.emitting = sim.wind.length() > 3.5
 	var speed := sim.speed()
 	var forward := Course.forward(yaw)
 	var right := Course.right(yaw)
 	var touching := not sim.airborne and speed > 2.5
-	var throw := clampf(speed / 16.0, 0.0, 1.0) + absf(sim.slide) * 0.35 + sim.brake * 0.6 + sim.powder * 0.7
+	var throw := clampf(speed / 16.0, 0.0, 1.0) + absf(sim.slide) * 0.35 + sim.brake * 0.6 + maxf(sim.powder, sim.soft * 0.7) * 0.7
 	for i in 2:
 		var side := -1.0 if i == 0 else 1.0
 		var spray := _spray[i]

@@ -16,6 +16,10 @@ extends Resource
 ## How fast speed above the team's pace bleeds off, per second.
 @export var overspeed_drag := 0.13
 @export var powder_drag := 4.5
+## Pace on ice, as a multiple.
+@export var ice_glide := 1.05
+## Pace lost in the softest snow on the trail.
+@export var soft_slow := 0.18
 ## Pace lost for each unit of uphill grade.
 @export var climb_slow := 2.2
 @export var gravity := 9.8

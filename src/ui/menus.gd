@@ -8,12 +8,15 @@ signal restart_pressed
 signal resume_pressed
 signal pause_pressed
 signal kennel_pressed
+## The player picked what new trails should be like. Empty names mean "any".
+signal trail_chosen(region: StringName, weather: StringName, time: StringName)
 
 const KEYBOARD_HELP := "Steer A D    Hike W    Boost Space    Brake S    On by E"
 const GAMEPAD_HELP := "Steer left stick    Hike RT    Boost RB    Brake LT    On by X"
 const TOUCH_HELP := "Left thumb steers. Right thumb runs the team."
 
 var _title: Control
+var _title_place: Label
 var _title_info: Label
 var _title_help: Label
 var _race_button: Button
@@ -29,6 +32,7 @@ var _again_button: Button
 var _gains: Control
 var _gain_rows: VBoxContainer
 var _pause_button: Button
+var _setup: TrailSetup
 
 
 func _init() -> void:
@@ -42,6 +46,13 @@ func _ready() -> void:
 	_build_loading()
 	_build_pause()
 	_build_finish()
+	_setup = TrailSetup.new()
+	add_child(_setup)
+	_setup.done.connect(func(region: StringName, weather: StringName, time: StringName) -> void: trail_chosen.emit(region, weather, time))
+	_setup.cancelled.connect(func() -> void:
+		_setup.hide()
+		_title.show()
+		_race_button.grab_focus())
 	_pause_button = UiKit.button("II")
 	_pause_button.custom_minimum_size = Vector2(72, 66)
 	_pause_button.focus_mode = Control.FOCUS_NONE
@@ -57,7 +68,7 @@ func _process(_delta: float) -> void:
 
 
 func hide_all() -> void:
-	for screen: Control in [_title, _loading, _pause, _finish, _pause_button]:
+	for screen: Control in [_title, _loading, _pause, _finish, _pause_button, _setup]:
 		screen.hide()
 
 
@@ -68,9 +79,12 @@ func show_loading(progress: float) -> void:
 	_loading_bar.value = progress
 
 
-func show_title(course: Course, par: float, best: float, team: Array[DogProfile]) -> void:
+func show_title(plan: TrailPlan, course: Course, par: float, best: float, team: Array[DogProfile]) -> void:
 	hide_all()
-	_title_info.text = "Trail %d,  %.1f km,  %d °C\nPar %s" % [course.trail_seed, course.race_length() / 1000.0, int(course.temperature), UiKit.clock(par)]
+	_title_place.text = Regions.rule(plan.region)["name"]
+	_title_info.text = "%s,  %s,  %d °C\n" % [Weather.TIMES[plan.time]["name"], course.conditions.kind()["name"].to_lower(), int(course.conditions.temperature)]
+	_title_info.text += course.conditions.kind()["note"]
+	_title_info.text += "\nTrail %d,  %.1f km,  par %s" % [plan.trail_seed, course.race_length() / 1000.0, UiKit.clock(par)]
 	if best > 0.0:
 		_title_info.text += ",  best %s" % UiKit.clock(best)
 	var leaders := "%s and %s lead" % [team[0].dog_name, team[1].dog_name]
@@ -135,10 +149,12 @@ func _build_title() -> void:
 	column.grow_vertical = GROW_DIRECTION_BEGIN
 	var name_label := UiKit.label("NORTHWIND", 124, UiKit.SNOW, UiKit.BOLD)
 	column.add_child(name_label)
-	_title_info = UiKit.label("", 30)
+	_title_place = UiKit.label("", 44, UiKit.GOLD, UiKit.BOLD)
+	column.add_child(_title_place)
+	_title_info = UiKit.label("", 28)
 	column.add_child(_title_info)
 	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 16)
+	row.add_theme_constant_override("separation", 14)
 	column.add_child(row)
 	_race_button = UiKit.button("Race", true)
 	_race_button.pressed.connect(func() -> void: race_pressed.emit())
@@ -146,10 +162,16 @@ func _build_title() -> void:
 	var fresh := UiKit.button("New trail")
 	fresh.pressed.connect(func() -> void: new_trail_pressed.emit())
 	row.add_child(fresh)
+	var choose := UiKit.button("Choose trail")
+	choose.pressed.connect(func() -> void:
+		_title.hide()
+		_setup.open(Records.region, Records.weather, Records.time))
+	row.add_child(choose)
 	var kennel := UiKit.button("Kennel")
-	kennel.custom_minimum_size.x = 200
 	kennel.pressed.connect(func() -> void: kennel_pressed.emit())
 	row.add_child(kennel)
+	for each: Button in row.get_children():
+		each.custom_minimum_size.x = 196
 	_title_help = UiKit.label("", 28)
 	column.add_child(_title_help)
 

@@ -59,7 +59,7 @@ func _test_trails(count: int) -> void:
 		obstacles += course.obstacles.size()
 		for segment in course.segments:
 			kinds[segment["kind"]] = kinds.get(segment["kind"], 0) + 1
-	_check(kinds.size() == CourseGenerator.KINDS.size(), "every segment kind appears")
+	_check(kinds.size() == Regions.rule(Regions.DEFAULT)["segments"].size(), "every segment kind appears")
 	print("trails: %d, %.1f obstacles each, %.0f ms each, %s" % [count, float(obstacles) / count, float(Time.get_ticks_msec() - began) / count, kinds])
 
 

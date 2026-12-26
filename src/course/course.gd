@@ -5,28 +5,49 @@ extends RefCounted
 ## Plan coordinates are Vector2(x, z). Yaw matches Godot's rotation.y, so a
 ## positive yaw change is a left turn. Lateral offsets are positive to the right.
 
-enum Surface { PACKED, ICE }
-enum Obstacle { ROCK, LOG, DRIFT }
+## SOFT is trail that the wind has filled with loose snow.
+enum Surface { PACKED, ICE, SOFT }
+## THIN_ICE breaks under the sled. A CRACK jolts it. A RAIL runs along a bridge.
+enum Obstacle { ROCK, LOG, DRIFT, THIN_ICE, CRACK, RAIL }
 
 const STEP := 1.0
 
 var trail_seed := 0
+var region := Regions.DEFAULT
+var conditions := Conditions.new()
 var points := PackedVector2Array()
 var yaws := PackedFloat32Array()
 var curvatures := PackedFloat32Array()
 var heights := PackedFloat32Array()
 var half_widths := PackedFloat32Array()
 var surfaces := PackedByteArray()
-## Each segment: {kind, start, length, turn}. `turn` is signed radians.
+## How far the land beside the trail lies flat and bare, from the centerline. It is
+## 0 in the woods. Lakes and rivers are wide.
+var clearings := PackedFloat32Array()
+## Half the width of an island in the middle of the trail. 0 where there is none.
+## The trail splits into a left and a right route around an island.
+var islands := PackedFloat32Array()
+## How much of the wind reaches the trail, 0 to 1.
+var exposures := PackedFloat32Array()
+## Each segment: {kind, start, length}.
 var segments: Array[Dictionary] = []
+## Turns that need the brake or a lift: {start, length, turn}. `turn` is signed
+## radians.
+var turns: Array[Dictionary] = []
+## Each fork: {start, length, ice_side}. The route on `ice_side` is ice and the
+## other is packed snow. A side of 1 is the right.
+var forks: Array[Dictionary] = []
+## Straight decks over a ravine: {start, length}.
+var bridges: Array[Dictionary] = []
+## Frozen rivers that cross the trail: {s, half, depth}. `depth` is the drop from
+## the trail to the ice.
+var channels: Array[Dictionary] = []
 ## Each obstacle: {kind, s, lateral, a, b, radius}. `a` and `b` are the ends of a
 ## capsule in plan coordinates. They are equal for round obstacles.
 var obstacles: Array[Dictionary] = []
 ## Wildlife beside the trail, in trail order. Each: {kind, s, side, at}. `side` is
 ## 1 on the right.
 var sightings: Array[Dictionary] = []
-## Air temperature in degrees Celsius.
-var temperature := -15.0
 ## Racing starts and stops at these distances. The trail runs on past both.
 var start_s := 0.0
 var finish_s := 0.0
@@ -72,8 +93,31 @@ func half_width_at(s: float) -> float:
 	return half_widths[_index(s)]
 
 
-func surface_at(s: float) -> Surface:
-	return surfaces[_index(s)] as Surface
+func surface_at(s: float, lateral := 0.0) -> Surface:
+	var i := _index(s)
+	if islands[i] > 0.0:
+		for fork in forks:
+			if s >= fork["start"] and s <= fork["start"] + fork["length"]:
+				return Surface.ICE if lateral * fork["ice_side"] > 0.0 else Surface.PACKED
+	return surfaces[i] as Surface
+
+
+## The strip of trail that a sled at this offset is on, as Vector2(offset of its
+## middle, half its width). There are two strips beside an island and one elsewhere.
+func lane_at(s: float, lateral: float) -> Vector2:
+	var i := _index(s)
+	var half := half_widths[i]
+	var island := islands[i]
+	if island <= 0.0:
+		return Vector2(0.0, half)
+	return Vector2((1.0 if lateral >= 0.0 else -1.0) * (half + island) * 0.5, (half - island) * 0.5)
+
+
+func segment_at(s: float) -> Dictionary:
+	for segment in segments:
+		if s < segment["start"] + segment["length"]:
+			return segment
+	return segments[-1]
 
 
 func offset_point(s: float, lateral: float) -> Vector2:
@@ -98,11 +142,11 @@ func locate(p: Vector2, hint: float, window := 14) -> Vector2:
 
 ## The next turn that needs the brake or a lift, as {distance, turn}, or {}.
 func next_sharp_turn(s: float, max_distance: float) -> Dictionary:
-	for segment in segments:
-		if not segment["sharp"] or segment["start"] < s:
+	for each in turns:
+		if each["start"] < s:
 			continue
-		var distance: float = segment["start"] - s
-		return {"distance": distance, "turn": segment["turn"]} if distance < max_distance else {}
+		var distance: float = each["start"] - s
+		return {"distance": distance, "turn": each["turn"]} if distance < max_distance else {}
 	return {}
 
 

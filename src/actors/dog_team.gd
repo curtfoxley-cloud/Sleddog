@@ -81,7 +81,7 @@ func follow(dt: float, sim: SledSim, at: Vector2, yaw: float, bridle: Vector3) -
 		var guide := smoothstep(4.5, 9.0, ahead_by) * 0.85 * (1.0 - sim.powder)
 		if guide > 0.0:
 			var along := sim.course.locate(at, sim.s).x + ahead_by
-			center = center.lerp(sim.course.offset_point(along, sim.lateral * 0.7), guide)
+			center = center.lerp(_line_point(sim, along), guide)
 			facing = lerp_angle(facing, sim.course.yaw_at(along), guide)
 		var p := center + Course.right(facing) * places[i].y
 		var over := _avoid(i, dt, sim, p, facing)
@@ -174,3 +174,9 @@ func _stretch(line: MeshInstance3D, from: Vector3, to: Vector3) -> void:
 	var length := maxf(span.length(), 0.01)
 	var up := Vector3.RIGHT if absf(span.y) > length * 0.95 else Vector3.UP
 	line.global_transform = Transform3D(Basis.looking_at(span, up) * Basis.from_scale(Vector3(1, 1, length)), from)
+
+
+## The middle of the team runs a little inside the sled's own line.
+func _line_point(sim: SledSim, along: float) -> Vector2:
+	var lane := sim.course.lane_at(along, sim.lateral)
+	return sim.course.offset_point(along, lane.x + (sim.lateral - lane.x) * 0.7)
