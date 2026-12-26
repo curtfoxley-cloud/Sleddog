@@ -286,13 +286,12 @@ func _head_mesh() -> ArrayMesh:
 		[Vector3(0, 0.155, -0.06), 0.01, 0.01], [Vector3(0, 0.155, -0.09), 0.075, 0.07],
 		[Vector3(0, 0.16, -0.17), 0.108, 0.093], [Vector3(0, 0.155, -0.235), 0.096, 0.082],
 		[Vector3(0, 0.14, -0.275), 0.062, 0.058], [Vector3(0, 0.13, -0.3), 0.05, 0.046],
-		[Vector3(0, 0.125, -0.36), 0.044, 0.04], [Vector3(0, 0.122, -0.4), 0.034, 0.032], [Vector3(0, 0.122, -0.415), 0.008, 0.008],
+		[Vector3(0, 0.125, -0.36), 0.044, 0.04], [Vector3(0, 0.122, -0.4), 0.034, 0.032], [Vector3(0, 0.122, -0.415), 0.0, 0.0],
 	], 16, face)
 	kit.ball(Vector3(0, 0.142, -0.406), Vector3(0.02, 0.015, 0.015), Color("15151a"), 4, 6)
 	kit.ball(Vector3(0, 0.086, -0.36), Vector3(0.02, 0.007, 0.05), Color("d76a72"), 4, 6)
 	for x: float in [-1.0, 1.0]:
-		kit.ball(Vector3(x * 0.056, 0.182, -0.258), Vector3(0.012, 0.012, 0.012), Color("101014"), 4, 6)
-		kit.ball(Vector3(x * 0.059, 0.183, -0.265), Vector3(0.007, 0.007, 0.009), look.other_eye if x > 0.0 and look.other_eye.a > 0.5 else look.eyes, 4, 6)
+		_eye(kit, x, look.other_eye if x > 0.0 and look.other_eye.a > 0.5 else look.eyes)
 		var ear := Vector3(x * 0.066, 0.215, -0.14)
 		var e := look.ear_size
 		if look.tipped_ears:
@@ -302,6 +301,17 @@ func _head_mesh() -> ArrayMesh:
 		kit.loft([[ear, 0.042 * e, 0.026], [ear + Vector3(x * 0.006, 0.05 * e, 0.0), 0.031 * e, 0.018], [ear + Vector3(x * 0.01, 0.1 * e, 0.005), 0.003, 0.003]], 6, look.back, Vector3.FORWARD)
 		kit.loft([[ear + Vector3(0, 0.005, -0.014), 0.022 * e, 0.012], [ear + Vector3(x * 0.01, 0.085 * e, -0.008), 0.004, 0.004]], 5, look.mask.lerp(Color("c99a94"), 0.5), Vector3.FORWARD)
 	return kit.build()
+
+
+## An eye a little wider than tall: a dark rim, the iris, the pupil, and a glint. Each one stands a little prouder
+## than the last, so all of them show from the front and from the side.
+func _eye(kit: MeshKit, x: float, iris: Color) -> void:
+	var at := Vector3(x * 0.06, 0.182, -0.25)
+	var out := Vector3(x * 0.52, 0.22, -0.82).normalized()
+	kit.ball(at, Vector3(0.0235, 0.0168, 0.0235), Color("101014"), 7, 10)
+	kit.ball(at + out * 0.0085, Vector3(0.0182, 0.0138, 0.0182), iris, 7, 10)
+	kit.ball(at + out * 0.0175, Vector3(0.0108, 0.0104, 0.0108), Color("08080b"), 6, 8)
+	kit.ball(at + out * 0.0258 + Vector3(0.003, 0.0052, 0), Vector3(0.0032, 0.0032, 0.0032), Color.WHITE, 4, 6)
 
 
 func _tail_mesh() -> ArrayMesh:
