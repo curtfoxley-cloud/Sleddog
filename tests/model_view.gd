@@ -62,4 +62,18 @@ func _draw_models() -> void:
 			await process_frame
 		await RenderingServer.frame_post_draw
 		root.get_texture().get_image().save_png("%s/%s.png" % [out, shot])
+	# Faces up close, two at a time.
+	for i in 12:
+		models[i].rotation.y = 0.25
+		models[i].sit = 0.0
+		models[i].distracted = 0.0
+		for n in 60:
+			models[i].animate(0.033)
+	for i in 6:
+		var middle := models[i * 2].position.lerp(models[i * 2 + 1].position, 0.5)
+		camera.look_at_from_position(middle + Vector3(0, 0.85, -2.1), middle + Vector3(-0.05, 0.68, 0))
+		for n in 5:
+			await process_frame
+		await RenderingServer.frame_post_draw
+		root.get_texture().get_image().save_png("%s/face%d.png" % [out, i])
 	quit()
