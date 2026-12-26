@@ -1,0 +1,16 @@
+[gd_resource type="Resource" script_class="DogLook" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://src/actors/dog_look.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+dog_name = "Denali"
+back = Color(0.188, 0.204, 0.235, 1)
+side = Color(0.435, 0.455, 0.490, 1)
+belly = Color(0.953, 0.941, 0.918, 1)
+mask = Color(0.965, 0.953, 0.933, 1)
+harness = Color(0.784, 0.216, 0.176, 1)
+eyes = Color(0.549, 0.769, 0.937, 1)
+size = 1.04
+tail_curl = 0.75
+stride = 1.0

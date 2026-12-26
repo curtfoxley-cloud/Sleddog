@@ -1,0 +1,16 @@
+[gd_resource type="Resource" script_class="DogLook" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://src/actors/dog_look.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+dog_name = "Wren"
+back = Color(0.851, 0.827, 0.776, 1)
+side = Color(0.914, 0.894, 0.851, 1)
+belly = Color(0.984, 0.976, 0.957, 1)
+mask = Color(0.984, 0.976, 0.957, 1)
+harness = Color(0.784, 0.216, 0.176, 1)
+eyes = Color(0.498, 0.718, 0.902, 1)
+size = 0.94
+tail_curl = 0.65
+stride = 1.03

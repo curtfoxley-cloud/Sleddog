@@ -1,0 +1,307 @@
+class_name SledSim
+extends RefCounted
+## The sled and its team as pure numbers. No nodes, so tests can run it headless.
+##
+## The sled slides on a plane and follows the ground height. The team pulls it
+## forward toward a target pace. Steering turns the heading, and the runners then
+## drag the velocity around to match. When they run out of grip, the sled slides.
+
+enum Event { HIT, DRIFT, SPILL, RECOVER, LAND, TIRED }
+
+const SLED_RADIUS := 0.42
+const NOSE := 0.95
+const HIT_COOLDOWN := 0.7
+const STUCK_TIME := 2.5
+
+var tuning: SledTuning
+var course: Course
+var ground: Terrain
+
+# Inputs. Set these before each step.
+var steer := 0.0
+var hike := 0.0
+var brake := 0.0
+var boost := false
+## While true the team stands at the line and the sled does not move.
+var held := true
+
+# State.
+var position := Vector2.ZERO
+var velocity := Vector2.ZERO
+var yaw := 0.0
+var yaw_rate := 0.0
+var height := 0.0
+var climb_rate := 0.0
+var airborne := false
+var stamina := 1.0
+## 0 is flat on both runners. The sled goes over at 1.
+var tip := 0.0
+var tip_side := 1.0
+var spilled := 0.0
+## Curve of the team line ahead of the sled, 1/m, left positive.
+var line_curvature := 0.0
+var s := 0.0
+var lateral := 0.0
+var slope := 0.0
+## 0 on the groomed trail, 1 in deep snow.
+var powder := 0.0
+var on_ice := false
+var boosting := false
+## Sideways speed, m/s, right positive.
+var slide := 0.0
+## Things that happened since the last read, as [Event, strength].
+var events: Array[Array] = []
+
+var _smooth_steer := 0.0
+var _hit_cooldown := 0.0
+var _stuck := 0.0
+var _boost_locked := false
+var _was_tired := false
+var _air_time := 0.0
+
+
+func _init(p_course: Course, p_ground: Terrain, p_tuning: SledTuning) -> void:
+	course = p_course
+	ground = p_ground
+	tuning = p_tuning
+	place_at(course.start_s, 0.0)
+
+
+func speed() -> float:
+	return velocity.length()
+
+
+func place_at(along: float, offset: float) -> void:
+	s = along
+	lateral = offset
+	position = course.offset_point(along, offset)
+	yaw = course.yaw_at(along)
+	velocity = Vector2.ZERO
+	yaw_rate = 0.0
+	height = ground.height_at(position)
+	climb_rate = 0.0
+	airborne = false
+	tip = 0.0
+	spilled = 0.0
+	line_curvature = 0.0
+	_stuck = 0.0
+
+
+func step(dt: float) -> void:
+	var where := course.locate(position, s)
+	s = where.x
+	lateral = where.y
+	_hit_cooldown = maxf(_hit_cooldown - dt, 0.0)
+
+	var forward := Course.forward(yaw)
+	var half := course.half_width_at(s)
+	powder = smoothstep(half - 0.2, half + 1.6, absf(lateral))
+	on_ice = course.surface_at(s) == Course.Surface.ICE and powder < 0.5
+	slope = (ground.height_at(position + forward * 1.5) - ground.height_at(position - forward * 1.5)) / 3.0
+
+	if held:
+		velocity = Vector2.ZERO
+		return
+	if spilled > 0.0:
+		_step_spill(dt)
+	else:
+		_step_steering(dt)
+		_step_pull(dt)
+	_step_stamina(dt)
+	position += velocity * dt
+	_step_height(dt)
+	_step_collisions()
+	_step_tip(dt)
+	_step_rescue(dt)
+
+
+func grip() -> float:
+	var base := tuning.ice_grip if on_ice else tuning.packed_grip
+	return lerpf(base, tuning.powder_grip, powder)
+
+
+## The pace the team is trying to hold right now, m/s.
+func target_speed() -> float:
+	var pace := lerpf(tuning.trot_speed, tuning.hike_speed, hike)
+	if boosting:
+		pace = tuning.boost_speed
+	pace *= lerpf(0.68, 1.0, smoothstep(0.0, tuning.tired_below, stamina))
+	pace *= 1.0 - clampf(slope * 2.2, 0.0, 0.35)
+	pace *= lerpf(1.0, 0.5, powder)
+	return pace * (1.0 - brake)
+
+
+func _step_steering(dt: float) -> void:
+	_smooth_steer = move_toward(_smooth_steer, steer, dt * (8.0 if absf(steer) > absf(_smooth_steer) else 10.0))
+	var v := maxf(speed(), 0.01)
+	var hold := grip() / maxf(v, 3.0)
+	# Steering right is a negative yaw rate.
+	var want := -_smooth_steer * minf(tuning.max_curvature * v, tuning.oversteer * hold)
+	want += _trail_pull(v, hold) * (1.0 - absf(_smooth_steer))
+	if v > 2.0:
+		want -= tuning.self_align * atan2(velocity.dot(Course.right(yaw)), maxf(velocity.dot(Course.forward(yaw)), 0.5))
+	var response := tuning.steer_response * (0.25 if airborne else 1.0)
+	yaw_rate = lerpf(yaw_rate, want, 1.0 - exp(-response * dt))
+	yaw = wrapf(yaw + yaw_rate * dt, -PI, PI)
+	# The dogs commit to the turn before the sled does.
+	var line := clampf(-_smooth_steer * 0.085 + yaw_rate / maxf(v, 4.0) * 0.6, -0.11, 0.11)
+	line_curvature = lerpf(line_curvature, line, 1.0 - exp(-9.0 * dt))
+
+
+## Yaw rate that the dogs add by themselves. They keep the musher's line on easy
+## trail. They cannot take a sharp turn alone.
+func _trail_pull(v: float, hold: float) -> float:
+	var ahead := s + 5.0 + v * 0.55
+	var half := course.half_width_at(ahead)
+	var goal := course.offset_point(ahead, clampf(lateral * 0.9, -half + 1.0, half - 1.0))
+	var to_goal := goal - position
+	var error := Course.forward(yaw).angle_to(to_goal)
+	# Vector2 angles grow clockwise from above here, which is a right turn.
+	var pull := 2.0 * sin(-error) * maxf(v, 2.0) / to_goal.length()
+	if absf(error) > PI * 0.5:
+		pull = -signf(error) * 1.2
+	var limit := tuning.trail_sense * hold * lerpf(0.55, 1.0, powder)
+	return clampf(pull, -limit, limit)
+
+
+func _step_pull(dt: float) -> void:
+	var forward := Course.forward(yaw)
+	var right := Course.right(yaw)
+	var along := velocity.dot(forward)
+	slide = velocity.dot(right)
+	if not airborne:
+		var target := target_speed()
+		var accel := -tuning.gravity * slope * 0.95
+		if along < target:
+			var pull := tuning.boost_pull if boosting else tuning.hike_pull
+			accel += pull * clampf((target - along) / 2.5, 0.0, 1.0)
+			# The team braces on a climb instead of rolling back.
+			if along < 1.0:
+				accel = maxf(accel, 1.0) if target > 0.5 else accel
+		else:
+			accel -= tuning.overspeed_drag * (along - target)
+		accel -= tuning.powder_drag * powder * clampf(along / 8.0, 0.0, 1.6)
+		along += accel * dt
+		var stopping := brake * (tuning.ice_brake_force if on_ice else tuning.brake_force)
+		along = move_toward(along, 0.0, stopping * dt)
+		along = maxf(along, 0.0)
+		var hold := grip() * dt
+		slide -= clampf(slide * minf(9.0 * dt, 1.0), -hold, hold)
+	velocity = forward * along + right * slide
+
+
+func _step_stamina(dt: float) -> void:
+	if stamina <= 0.01:
+		_boost_locked = true
+	elif stamina > tuning.tired_below:
+		_boost_locked = false
+	boosting = boost and not _boost_locked and spilled <= 0.0 and brake < 0.3
+	var effort := 0.0
+	if boosting:
+		effort = tuning.boost_drain
+	elif hike > 0.05 and brake < 0.3 and spilled <= 0.0:
+		effort = tuning.hike_drain * hike
+	if effort > 0.0:
+		stamina -= effort * (1.0 + maxf(slope, 0.0) * tuning.climb_drain) * (1.0 + powder * 0.6) * dt
+	else:
+		stamina += (tuning.rest_recovery if speed() < 3.0 else tuning.trot_recovery) * dt
+	stamina = clampf(stamina, 0.0, 1.0)
+	var tired := stamina < tuning.tired_below
+	if tired and not _was_tired:
+		events.append([Event.TIRED, 1.0])
+	_was_tired = tired
+
+
+func _step_height(dt: float) -> void:
+	var floor_y := ground.height_at(position)
+	var ballistic := height + (climb_rate - tuning.gravity * dt) * dt
+	if ballistic > floor_y:
+		climb_rate -= tuning.gravity * dt
+		height = ballistic
+		airborne = height > floor_y + 0.06
+		_air_time += dt
+		return
+	# Compare the fall with the slope below. A landing on a downslope is soft.
+	var floor_rate := slope * velocity.dot(Course.forward(yaw))
+	var impact := floor_rate - climb_rate
+	if _air_time > 0.12 and impact > 1.0:
+		events.append([Event.LAND, clampf(impact / 6.0, 0.0, 1.0)])
+		tip += absf(slide) * 0.09
+	climb_rate = floor_rate if _air_time > 0.0 else clampf((floor_y - height) / dt, -8.0, 8.0)
+	_air_time = 0.0
+	height = floor_y
+	airborne = false
+
+
+func _step_collisions() -> void:
+	var nose := position + Course.forward(yaw) * NOSE
+	for item in ground.colliders_near(s):
+		for probe: Vector2 in [nose, position]:
+			var nearest := Geometry2D.get_closest_point_to_segment(probe, item["a"], item["b"])
+			var away := probe - nearest
+			var distance := away.length()
+			var reach: float = item["radius"] + SLED_RADIUS
+			if distance >= reach:
+				continue
+			if item["kind"] == Course.Obstacle.DRIFT:
+				if _hit_cooldown <= 0.0 and not airborne:
+					velocity *= 0.68
+					climb_rate += 1.2
+					tip += 0.12
+					_hit_cooldown = HIT_COOLDOWN
+					events.append([Event.DRIFT, clampf(speed() / 10.0, 0.2, 1.0)])
+				break
+			if airborne and height > ground.height_at(position) + 0.55:
+				break
+			var normal := away / distance if distance > 0.001 else -Course.forward(yaw)
+			position += normal * (reach - distance)
+			var closing := -velocity.dot(normal)
+			if closing > 0.0:
+				velocity += normal * closing * 1.25
+				if _hit_cooldown <= 0.0 and closing > 1.0:
+					var force := clampf(closing / 10.0, 0.0, 1.0)
+					velocity *= lerpf(0.9, 0.4, force)
+					tip_side = signf(Course.right(yaw).dot(-normal)) if absf(Course.right(yaw).dot(normal)) > 0.05 else tip_side
+					tip += force * 0.75
+					_hit_cooldown = HIT_COOLDOWN
+					events.append([Event.HIT, force])
+			break
+
+
+func _step_tip(dt: float) -> void:
+	if spilled > 0.0:
+		return
+	var excess := absf(slide) - tuning.tip_slide
+	if excess > 0.0 and speed() > 7.0 and not airborne:
+		tip_side = signf(slide)
+		# Ice lets the runners skate, so a slide there does not trip the sled.
+		# Deep snow catches the runners and does the opposite.
+		var catch := (0.3 if on_ice else 1.0) * (1.0 + powder * 1.5)
+		tip += excess * tuning.tip_rate * smoothstep(8.0, 15.0, speed()) * catch * dt
+	else:
+		tip = maxf(tip - tuning.tip_recovery * dt, 0.0)
+	if tip >= 1.0:
+		tip = 1.0
+		spilled = tuning.spill_time
+		events.append([Event.SPILL, 1.0])
+
+
+func _step_spill(dt: float) -> void:
+	spilled -= dt
+	velocity = velocity.move_toward(Vector2.ZERO, 7.0 * dt)
+	yaw_rate = 0.0
+	line_curvature = lerpf(line_curvature, 0.0, 3.0 * dt)
+	if spilled <= 0.0:
+		spilled = 0.0
+		tip = 0.0
+		slide = 0.0
+		events.append([Event.RECOVER, 1.0])
+
+
+## Puts the sled back on the trail if it stops against something or strays far.
+func _step_rescue(dt: float) -> void:
+	var stopped := speed() < 0.7 and brake < 0.1 and spilled <= 0.0
+	_stuck = _stuck + dt if stopped else 0.0
+	if _stuck > STUCK_TIME or absf(lateral) > course.half_width_at(s) + 16.0:
+		place_at(s, 0.0)
+		events.append([Event.RECOVER, 0.0])

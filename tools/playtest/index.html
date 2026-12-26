@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Northwind prototype</title>
+<meta name="claude:search" content="Northwind is a playable sled dog racing game that runs in the browser. Drive a sled and four huskies down a snowy forest trail, manage the team's stamina, dodge rocks and fallen trees, and beat par time. Low-poly 3D winter racing game with keyboard, gamepad, and touch controls.">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<style>
+html,body{margin:0;height:100%;background:#17243a;color:#f7fafe;overflow:hidden;touch-action:none;font:600 18px/1.4 system-ui,sans-serif}
+canvas{display:block;width:100%;height:100%;outline:none}
+#load{position:fixed;inset:0;display:grid;place-content:center;justify-items:center;gap:18px;background:#17243a;text-align:center;padding:24px}
+#load h1{margin:0;font-size:clamp(36px,9vw,72px);line-height:1;letter-spacing:.01em}
+#track{width:min(420px,76vw);height:12px;border-radius:6px;background:#2c3f5e;overflow:hidden}
+#fill{height:100%;width:0;background:#ff7a2f;border-radius:6px}
+#note{min-height:1.4em;max-width:34em}
+</style>
+</head>
+<body>
+<canvas id="canvas" tabindex="0">Your browser does not support the canvas tag.</canvas>
+<div id="load"><h1>NORTHWIND</h1><div id="track"><div id="fill"></div></div><div id="note" role="status">Loading the game</div></div>
+<script src="engine.js"></script>
+<script>
+{
+// The engine is stored compressed, because one file of it is too large to host.
+const plainFetch = window.fetch.bind(window);
+window.fetch = async (request, options) => {
+  const url = String(request.url || request);
+  if (!url.endsWith('northwind.wasm')) return plainFetch(request, options);
+  const packed = await plainFetch('northwind.wasm.gz.bin', options);
+  if (!packed.ok) return packed;
+  const body = packed.body.pipeThrough(new DecompressionStream('gzip'));
+  return new Response(body, { headers: { 'Content-Type': 'application/wasm' } });
+};
+const note = document.getElementById('note');
+const fail = (reason) => {
+  document.getElementById('load').style.display = '';
+  note.textContent = 'The game could not start. ' + (reason && reason.message || reason);
+};
+const missing = Engine.getMissingFeatures({ threads: false });
+if (missing.length) {
+  fail('This browser is missing: ' + missing.join(', '));
+} else {
+  const engine = new Engine({
+    canvas: document.getElementById('canvas'),
+    executable: 'northwind',
+    mainPack: 'northwind.pck.bin',
+    canvasResizePolicy: 2,
+    focusCanvas: true,
+    fileSizes: { 'northwind.wasm': __WASM_SIZE__, 'northwind.pck.bin': __PCK_SIZE__ },
+  });
+  engine.startGame({
+    onProgress: (now, total) => { if (total) document.getElementById('fill').style.width = Math.min(100, now / total * 100) + '%'; },
+  }).then(() => { document.getElementById('load').style.display = 'none'; }, fail);
+}
+}
+</script>
+</body>
+</html>

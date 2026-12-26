@@ -1,0 +1,16 @@
+[gd_resource type="Resource" script_class="DogLook" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://src/actors/dog_look.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+dog_name = "Juniper"
+back = Color(0.541, 0.310, 0.165, 1)
+side = Color(0.725, 0.478, 0.282, 1)
+belly = Color(0.961, 0.922, 0.863, 1)
+mask = Color(0.973, 0.941, 0.894, 1)
+harness = Color(0.784, 0.216, 0.176, 1)
+eyes = Color(0.663, 0.451, 0.235, 1)
+size = 0.96
+tail_curl = 0.55
+stride = 1.05
