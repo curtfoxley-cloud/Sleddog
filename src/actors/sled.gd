@@ -57,6 +57,10 @@ func light_lamp(on: bool) -> void:
 	_lamp.visible = on
 
 
+func lamp_pose() -> Transform3D:
+	return _lamp.global_transform
+
+
 ## Where the gangline ties on.
 func bridle_point() -> Vector3:
 	return _frame.global_transform * Vector3(0, 0.22, -1.1)

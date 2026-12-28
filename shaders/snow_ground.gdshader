@@ -51,12 +51,12 @@ void fragment() {
 	float paws = texture(noise, vec2(side * 0.55, UV.y * 0.16)).r;
 	vec3 trail = packed * (0.93 + 0.13 * paws) - vec3(0.12, 0.09, 0.055) * ruts * distance_fade;
 	float loose = max(cover, COLOR.b * smoothstep(0.35, 0.6, broad + 0.25 * fine));
-	color = mix(color, trail, on_trail * (0.92 - 0.6 * loose));
+	color = mix(color, trail, on_trail * (0.92 - 0.62 * loose));
 
 	float swept = texture(noise, world.xz * 0.055).r;
 	float cracks = 1.0 - smoothstep(0.0, 0.022, abs(texture(noise, world.xz * 0.035 + 0.3).r - 0.5));
 	vec3 ice = mix(ice_deep, ice_pale, 0.35 + 0.5 * fine) + cracks * 0.35;
-	float bare = COLOR.g * smoothstep(0.36, 0.52, swept + 0.16 * on_trail);
+	float bare = COLOR.g * smoothstep(0.36, 0.52, swept + 0.16 * on_trail) * (1.0 - 0.35 * cover);
 	color = mix(color, ice, bare);
 	rough = mix(rough, 0.36, bare);
 	rough = mix(rough, 0.38, glaze * (0.6 + 0.4 * on_trail));

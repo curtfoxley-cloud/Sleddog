@@ -14,7 +14,7 @@ const KINDS := {
 	&"heavy_snow": {"name": "Heavy snow", "note": "Fresh snow slows the sled and tires the dogs.",
 		"grip": 0.94, "pace": 0.94, "soft": 0.45, "drain": 1.12, "wind": [1, 5], "chill": 6, "fog": 0.0125, "murk": 0.92, "flakes": 1.0},
 	&"blizzard": {"name": "Blizzard", "note": "Strong wind and almost no view. Trust your leaders.",
-		"grip": 0.92, "pace": 0.92, "soft": 0.5, "drain": 1.2, "wind": [11, 15], "chill": 0, "fog": 0.0270, "murk": 1.0, "flakes": 1.0},
+		"grip": 0.92, "pace": 0.92, "soft": 0.5, "drain": 1.2, "wind": [11, 15], "chill": 0, "fog": 0.0330, "murk": 1.0, "flakes": 1.0},
 	&"fog": {"name": "Fog", "note": "Turns come out of nowhere.",
 		"grip": 1.0, "pace": 1.0, "soft": 0.0, "drain": 1.0, "wind": [0, 1], "chill": 7, "fog": 0.0250, "murk": 0.9, "flakes": 0.0},
 	&"freezing_rain": {"name": "Freezing rain", "note": "A glaze of ice. Fast, with little grip.",

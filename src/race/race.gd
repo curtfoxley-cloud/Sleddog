@@ -39,6 +39,8 @@ var _par := 0.0
 var _spills := 0
 var _bark_wait := 0.0
 var _countdown := 0.0
+## Seconds until the next line in the race log.
+var _note_wait := 0.0
 var _coast := 0.0
 var _title_clock := 0.0
 var _camera_blend := 0.0
@@ -49,7 +51,10 @@ var _from_height := 0.0
 
 
 func _ready() -> void:
+	CrashReport.keep_last()
 	_build_stage()
+	Graphics.fit(get_window())
+	get_window().size_changed.connect(func() -> void: Graphics.fit(get_window()))
 	var last := Records.last_plan()
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--trail="):
@@ -119,6 +124,7 @@ func _build_stage() -> void:
 
 func load_trail(p_plan: TrailPlan) -> void:
 	phase = Phase.LOADING
+	Graphics.pace(true)
 	plan = p_plan
 	_set_race_ui(false)
 	_menus.show_loading(0.0)
@@ -155,6 +161,7 @@ func _dress_for_weather() -> void:
 func _show_title() -> void:
 	_reset_run()
 	phase = Phase.TITLE
+	Graphics.pace(false)
 	_title_clock = 0.0
 	_menus.show_title(plan, course, _par, Records.best_for(plan.key()), KennelStore.kennel.team())
 
@@ -196,6 +203,7 @@ func _reset_run() -> void:
 func start_countdown() -> void:
 	_reset_run()
 	phase = Phase.COUNTDOWN
+	Graphics.pace(true)
 	_countdown = COUNTDOWN
 	_menus.show_racing()
 	_set_race_ui(true)
@@ -226,6 +234,7 @@ func open_kennel() -> void:
 		_yard = KennelYard.new(_noise, _sky)
 		add_child(_yard)
 	phase = Phase.KENNEL
+	Graphics.pace(false)
 	_set_race_ui(false)
 	_show_trail(false)
 	_sky.apply_yard()
@@ -253,7 +262,11 @@ func set_paused(paused: bool) -> void:
 	if phase != Phase.COUNTDOWN and phase != Phase.RACING:
 		return
 	get_tree().paused = paused
+	Graphics.pace(not paused)
 	_set_race_ui(not paused)
+	_note_wait = 0.0
+	if paused:
+		CrashReport.clear_note()
 	if paused:
 		_menus.show_pause()
 	else:
@@ -314,6 +327,8 @@ func _physics_process(delta: float) -> void:
 			sim.hike = 0.0
 			sim.boost = false
 			sim.brake = smoothstep(0.8, 3.0, _coast)
+	if phase == Phase.RACING and Graphics.phone() and driver == null:
+		_log_race(delta)
 	var before_s := sim.s
 	sim.step(delta)
 	if phase == Phase.RACING:
@@ -325,6 +340,20 @@ func _physics_process(delta: float) -> void:
 		_hud.time = time
 		_call_ahead()
 	_read_events()
+
+
+## A phone cannot say what happened just before a crash, so the race leaves a trail.
+func _log_race(delta: float) -> void:
+	_note_wait -= delta
+	if _note_wait > 0.0:
+		return
+	_note_wait = 1.0
+	CrashReport.note({
+		"trail": plan.key(), "at": roundi(sim.s), "side": snappedf(sim.lateral, 0.1), "time": roundi(time), "kmh": roundi(sim.speed() * 3.6),
+		"steer": snappedf(sim.steer, 0.1), "tip": snappedf(sim.tip, 0.01), "spills": _spills, "fps": Engine.get_frames_per_second(),
+		"mb": OS.get_static_memory_usage() / 1048576, "gpu_mb": int(Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / 1048576.0),
+		"view": [get_window().size.x, get_window().size.y], "saved": Time.get_datetime_string_from_system(true),
+	})
 
 
 ## Names the routes before a fork, and warns when a strong wind meets open ground.
@@ -341,6 +370,7 @@ func _call_ahead() -> void:
 
 func _finish() -> void:
 	phase = Phase.FINISHED
+	CrashReport.clear_note()
 	_coast = 0.0
 	var previous := Records.best_for(plan.key())
 	var learned: Array[Dictionary] = []
@@ -427,7 +457,7 @@ func _process(delta: float) -> void:
 	var at := Vector3(plan.x, lerpf(_from_height, sim.height, t), plan.y)
 	_pose_sled(delta, at, plan, yaw)
 	_team.follow(delta, sim, plan, yaw, _sled.bridle_point())
-	_fx.follow(sim, plan, yaw, _team, _camera.position)
+	_fx.follow(delta, sim, plan, yaw, _team, _camera.position, _sled.lamp_pose())
 	_audio.follow(delta, sim)
 	_wildlife.follow(delta, sim)
 	_touch.calling = phase == Phase.RACING and sim.team.any_distracted()

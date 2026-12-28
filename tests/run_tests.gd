@@ -26,6 +26,7 @@ func _initialize() -> void:
 	_test_jump()
 	_test_spill()
 	_test_races(races)
+	_test_crash_report()
 	print("FAILED: %d" % _failures if _failures else "ALL PASSED")
 	quit(1 if _failures else 0)
 
@@ -216,3 +217,17 @@ func _test_races(count: int) -> void:
 		_check(sim.s >= sim.course.finish_s, "race %d finishes" % i)
 		_check(tally[SledSim.Event.HIT] <= 3, "race %d can be driven without a crash-fest (%d hits)" % [i, tally[SledSim.Event.HIT]])
 		print("race %d: %.0f s, par %.0f s, top %.1f m/s, hits %d, spills %d, landings %d, %.1f s in powder, stamina %.2f, built in %d ms" % [i, clock, sim.course.par_time, top, tally[SledSim.Event.HIT], tally[SledSim.Event.SPILL], tally[SledSim.Event.LAND], off, sim.stamina, built])
+
+
+## A small tombstone, written with Android's own tombstone.proto.
+func _test_crash_report() -> void:
+	const TOMBSTONE := "CAESC3NhbXN1bmcvdDJzKGQwjgFSIwgLEgdTSUdTRUdWGAEiC1NFR1ZfTUFQRVJSQAFIkICAgLAPehoKGG51bGwgcG9pbnRlciBkZXJlZmVyZW5jZYIBiAEIjgESggEIjgESC0dMVGhyZWFkIDc3IkIIoOUHEJCAgICwj4CAtAEiDmdsRHJhd0VsZW1lbnRzMiEvdmVuZG9yL2xpYjY0L2VnbC9saWJHTEVTX21hbGkuc28iLAiZATInL2RhdGEvYXBwL2xpYi9hcm02NC9saWJnb2RvdF9hbmRyb2lkLnNvggEqCGQSJghkEgRtYWluIhwIASIMd3JvbmdfdGhyZWFkMgoveC9saWJjLnNvoAGDAQ=="
+	var bytes := Marshalls.base64_to_raw(TOMBSTONE)
+	var text := CrashReport.tombstone(bytes)
+	_check("SIGSEGV SEGV_MAPERR at 0x7b00000010, after 131 s" in text, "a crash report names the signal")
+	_check("null pointer dereference" in text, "a crash report gives the cause")
+	_check("GLThread 77" in text and "libGLES_mali.so +0x1f2a0 glDrawElements" in text, "a crash report lists the calls")
+	_check("wrong_thread" not in text, "a crash report skips the other threads")
+	# A file that was cut short must not hang or fail.
+	for length in bytes.size():
+		CrashReport.tombstone(bytes.slice(0, length))

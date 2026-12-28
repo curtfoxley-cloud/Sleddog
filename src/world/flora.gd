@@ -23,6 +23,22 @@ static func far(kind: StringName) -> ArrayMesh:
 	return WorldBuilder.far_spruce()
 
 
+## Lays fresh snow on whatever faces up. It costs nothing to draw.
+static func snowed(mesh: ArrayMesh, load: float) -> ArrayMesh:
+	if load <= 0.0:
+		return mesh
+	var arrays := mesh.surface_get_arrays(0)
+	var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+	var colors: PackedColorArray = arrays[Mesh.ARRAY_COLOR]
+	for i in colors.size():
+		colors[i] = colors[i].lerp(WorldBuilder.SNOW, load * smoothstep(-0.15, 0.55, normals[i].y))
+	arrays[Mesh.ARRAY_COLOR] = colors
+	var out := ArrayMesh.new()
+	out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	out.surface_set_material(0, mesh.surface_get_material(0))
+	return out
+
+
 ## A tall pine: a bare trunk below, and flat, snowy shelves of needles above.
 static func _pine(variant: int) -> ArrayMesh:
 	var rng := RandomNumberGenerator.new()
